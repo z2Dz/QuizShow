@@ -3,15 +3,23 @@
 @inject ShowService Show
 
 <div class="palco">
+    @* Fundo do estádio: imagem com zoom lento, refletores pulsando, flashes na torcida e confete caindo *@
+    <div class="fundo" aria-hidden="true">
+        <div class="fundo-imagem"></div>
+        <div class="fundo-refletores"><i></i><i></i></div>
+        <div class="fundo-flashes">@for (var i = 0; i < 14; i++) { <i></i> }</div>
+        <div class="fundo-confete">@for (var i = 0; i < 18; i++) { <i></i> }</div>
+        <div class="fundo-veu"></div>
+    </div>
     <div class="holofotes" aria-hidden="true"><span></span><span></span><span></span></div>
 
     <header class="topo">
         <a href="" class="logo"><span class="marca">?</span><span>Quiz<b>Show</b></span></a>
         <div class="controles">
             <button class="controle @(Show.Narrador ? "" : "desligado")" @onclick="AbrirPainel"
-                    title="Narrador" aria-expanded="@painel">🎙️</button>
+                    title="Narrador" aria-expanded="@painel"><Icone Nome="microfone" /></button>
             <button class="controle @(Show.Som ? "" : "desligado")" @onclick="Show.AlternarSom"
-                    title="@(Show.Som ? "Desligar sons" : "Ligar sons")" aria-pressed="@Show.Som">@(Show.Som ? "🔊" : "🔈")</button>
+                    title="@(Show.Som ? "Desligar sons" : "Ligar sons")" aria-pressed="@Show.Som"><Icone Nome="@(Show.Som ? "som" : "mudo")" /></button>
 
             @if (painel)
             {
@@ -21,13 +29,13 @@
                         <input type="checkbox" checked="@Show.Narrador" @onchange="_ => Show.AlternarNarrador()" />
                     </label>
                     <label>
-                        🐧 Mostrar o apresentador
+                        <span><Icone Nome="pinguim" /> Mostrar o apresentador</span>
                         <input type="checkbox" checked="@Show.Boneco" @onchange="_ => Show.AlternarBoneco()" />
                     </label>
 
                     <div class="voz-ia">
                         <label>
-                            <span>✨ Voz IA <small>(Faber)</small></span>
+                            <span><Icone Nome="brilho" /> Voz IA <small>(Faber)</small></span>
                             <input type="checkbox" checked="@ia.Ligada" disabled="@(!ia.Suportada)" @onchange="e => TrocarVozIA((bool)(e.Value ?? false))" />
                         </label>
                         <small class="estado-ia">
@@ -41,19 +49,27 @@
                             }
                             else if (ia.Estado == "pronta")
                             {
-                                <text>✅ Pronta! Funciona no seu aparelho, sem internet.</text>
+                                <Icone Nome="check-circulo" Classe="ok" /> <text>Pronta! Funciona no seu aparelho, sem internet.</text>
                             }
                             else if (ia.Estado == "erro")
                             {
-                                <text>⚠️ Não deu para carregar (@ia.Erro). Usando a voz do navegador.</text>
+                                <Icone Nome="alerta" Classe="aviso" /> <text>Não deu para carregar (@ia.Erro). Usando a voz do navegador.</text>
                             }
                             else
                             {
-                                <text>⏳ Baixando a voz… @((ia.Progresso * 100).ToString("0"))% (enquanto isso, usa a voz do navegador)</text>
+                                <Icone Nome="ampulheta" /> <text>Baixando a voz… @((ia.Progresso * 100).ToString("0"))% (enquanto isso, usa a voz do navegador)</text>
                                 <span class="barra-meta"><span style="width:@((ia.Progresso * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))%"></span></span>
                             }
                         </small>
                     </div>
+
+                    <label for="volume-narrador" style="margin-bottom:.35rem">
+                        <span><Icone Nome="@(volumeNarrador <= 0 ? "mudo" : volumeNarrador < .5 ? "som-baixo" : "som")" /> Volume do narrador</span> <small>@((volumeNarrador * 100).ToString("0"))%</small>
+                    </label>
+                    <input id="volume-narrador" type="range" min="0" max="1" step="0.05"
+                           value="@volumeNarrador.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                           @oninput="e => MoverVolume(e.Value?.ToString())" @onchange="_ => Show.TestarVoz()" />
+                    <div style="height:.9rem"></div>
 
                     @if (vozes.Count > 0)
                     {
@@ -69,7 +85,7 @@
                         <input id="velocidade" type="range" min="0.8" max="1.4" step="0.1" value="@velocidade.ToString(System.Globalization.CultureInfo.InvariantCulture)"
                                @onchange="e => TrocarVelocidade(e.Value?.ToString())" />
 
-                        <button class="botao secundario" @onclick="Show.TestarVoz">▶ Ouvir a voz</button>
+                        <button class="botao secundario" @onclick="Show.TestarVoz"><Icone Nome="play" /> Ouvir a voz</button>
                         <p class="dica">
                             As vozes vêm do seu aparelho. As mais humanas são as <b>“Natural”</b> do
                             Microsoft Edge (Francisca, Antonio, Thalita); no Android e no iPhone, as vozes “aprimoradas”.
@@ -95,6 +111,7 @@
     System.Threading.Timer? atualizarIA;
     List<VozNarrador> vozes = new();
     double velocidade = 1;
+    double volumeNarrador = 1;
 
     protected override void OnInitialized()
     {
@@ -109,6 +126,7 @@
         {
             vozes = Show.ListarVozes();
             velocidade = Show.Velocidade;
+            volumeNarrador = Show.VolumeNarrador;
             ia = Show.VozIA;
             // enquanto o painel está aberto, acompanha o download da voz IA
             atualizarIA ??= new System.Threading.Timer(_ => InvokeAsync(() =>
@@ -137,6 +155,15 @@
         if (string.IsNullOrEmpty(nome)) return;
         Show.DefinirVoz(nome);
         vozes = Show.ListarVozes();
+    }
+
+    void MoverVolume(string? valor)
+    {
+        if (double.TryParse(valor, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
+        {
+            Show.VolumeNarrador = v;
+            volumeNarrador = Show.VolumeNarrador;
+        }
     }
 
     void TrocarVelocidade(string? valor)

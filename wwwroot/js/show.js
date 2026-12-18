@@ -73,6 +73,19 @@ window.show = (() => {
         tempoEsgotado: () => { tom(660, 0, 0.18, { tipo: 'square', vol: 0.1 }); tom(440, 0.2, 0.5, { tipo: 'sawtooth', vol: 0.12, ate: 160 }); },
         roubo: () => { ruido(0, 0.35, { vol: 0.25, filtro: 3000, ate: 400 }); tom(1200, 0.05, 0.25, { tipo: 'triangle', vol: 0.15, ate: 300 }); },
         vida: () => { tom(190, 0, 0.45, { tipo: 'sine', vol: 0.4, ate: 55 }); ruido(0, 0.25, { vol: 0.15, filtro: 250 }); },
+        ima: () => { tom(110, 0, 1.6, { tipo: 'sawtooth', vol: 0.06, ate: 240 }); tom(220, 0, 1.6, { tipo: 'sine', vol: 0.09, ate: 480 }); },
+        moeda: () => { tom(1568, 0, 0.07, { tipo: 'square', vol: 0.05 }); tom(2093, 0.05, 0.16, { tipo: 'triangle', vol: 0.08 }); },
+        suspense: () => { tom(55, 0, 1.1, { tipo: 'sawtooth', vol: 0.12, ate: 48 }); ruido(0, 0.9, { vol: 0.06, filtro: 220 }); },
+        golpe: () => { ruido(0, 0.22, { vol: 0.35, filtro: 5000, ate: 600 }); tom(160, 0.04, 0.35, { tipo: 'square', vol: 0.18, ate: 40 }); },
+        quique: () => { tom(180, 0, 0.12, { tipo: 'sine', vol: 0.25, ate: 90 }); ruido(0, 0.05, { vol: 0.1, filtro: 900 }); },
+        clang: () => { tom(1320, 0, 1.2, { tipo: 'triangle', vol: 0.22 }); tom(1980, 0, 0.9, { tipo: 'sine', vol: 0.12 }); tom(2640, 0, 0.6, { tipo: 'sine', vol: 0.06 }); ruido(0, 0.06, { vol: 0.3, filtro: 6000 }); },
+        squeak: () => { tom(900, 0, 0.12, { tipo: 'square', vol: 0.12, ate: 1500 }); tom(1500, 0.12, 0.12, { tipo: 'square', vol: 0.1, ate: 800 }); },
+        bipe: () => tom(1760, 0, 0.08, { tipo: 'square', vol: 0.1 }),
+        rolar: () => ruido(0, 0.8, { vol: 0.12, filtro: 300 }),
+        pavio: () => ruido(0, 1.2, { vol: 0.09, filtro: 4200 }),
+        arremesso: () => { ruido(0, 0.35, { vol: 0.16, filtro: 1400, ate: 4200 }); tom(300, 0, 0.4, { tipo: 'sine', vol: 0.08, ate: 900 }); },
+        explosao: () => { ruido(0, 1.3, { vol: 0.5, filtro: 900, ate: 120 }); tom(70, 0, 0.9, { tipo: 'sawtooth', vol: 0.25, ate: 30 }); tom(140, 0, 0.3, { tipo: 'square', vol: 0.15, ate: 40 }); },
+        fantasma: () => { tom(880, 0, 1.3, { tipo: 'sine', vol: 0.08, ate: 420 }); tom(1320, 0.12, 1.2, { tipo: 'sine', vol: 0.05, ate: 640 }); },
         bomba: () => { ruido(0, 0.9, { vol: 0.45, filtro: 180, ate: 50, q: 0.6 }); tom(90, 0, 0.7, { vol: 0.45, ate: 35 }); },
         rodada: () => {
             [392, 523, 659, 784].forEach((f, i) => tom(f, i * 0.11, 0.25, { tipo: 'square', vol: 0.09 }));
@@ -98,6 +111,13 @@ window.show = (() => {
     const CHAVE_VOZ = 'quizshow.voz', CHAVE_VELOCIDADE = 'quizshow.velocidade';
     let voz = null;
     let velocidade = parseFloat(localStorage.getItem(CHAVE_VELOCIDADE)) || 1;
+    // Volume do narrador (0 a 1), separado dos efeitos sonoros
+    const CHAVE_VOLUME = 'quizshow.volumeNarrador';
+    let volumeNarrador = (() => {
+        const v = parseFloat(localStorage.getItem(CHAVE_VOLUME));
+        return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+    })();
+    let ganhoAtual = null;   // ganho do áudio da voz IA tocando agora
 
     const temFala = 'speechSynthesis' in window;
     const idioma = v => (v.lang || '').replace('_', '-').toLowerCase();
@@ -136,7 +156,7 @@ window.show = (() => {
         return pt.map((v, i) => ({
             nome: v.name,
             rotulo: v.name.replace(/^Microsoft /, '').replace(/ - Portuguese \((Brazil|Portugal)\)/i, '')
-                + (idioma(v) === 'pt-pt' ? ' (Portugal)' : '') + (i === 0 ? ' ★' : ''),
+                + (idioma(v) === 'pt-pt' ? ' (Portugal)' : '') + (i === 0 ? ' (recomendada)' : ''),
             atual: voz?.name === v.name,
         }));
     }
@@ -204,6 +224,7 @@ window.show = (() => {
             if (voz) u.voice = voz;
             u.rate = velocidade;
             u.pitch = 1;
+            u.volume = volumeNarrador;
             u.onstart = () => { if (minha === falaNavegador) iniciarBoca(null); };
             u.onend = u.onerror = () => { if (minha === falaNavegador && !speechSynthesis.speaking) pararBoca(); };
             speechSynthesis.speak(u);
@@ -278,18 +299,24 @@ window.show = (() => {
         const a = new Audio(URL.createObjectURL(wav));
         a.playbackRate = velocidade;
         a.preservesPitch = true;
-        // passa o áudio por um medidor de volume para o bico acompanhar a fala
-        let medidor = null;
+        // passa o áudio por um medidor (para o bico acompanhar a fala) e por um
+        // controle de volume; o medidor fica antes do volume, então o bico mexe igual
+        let medidor = null, ganho = null;
         const c = audio();
         if (c && c.state === 'running') {
             try {
                 const fonte = c.createMediaElementSource(a);
                 medidor = c.createAnalyser();
                 medidor.fftSize = 1024;
+                ganho = c.createGain();
+                ganho.gain.value = volumeNarrador;
                 fonte.connect(medidor);
-                medidor.connect(c.destination);
-            } catch { medidor = null; }
+                fonte.connect(ganho);
+                ganho.connect(c.destination);
+            } catch { medidor = null; ganho = null; }
         }
+        if (!ganho) a.volume = volumeNarrador;
+        ganhoAtual = ganho;
         a.onplay = () => iniciarBoca(medidor);
         a.onpause = () => { if (audioAtual === a || !audioAtual) pararBoca(); };
         a.onended = () => { pararBoca(); URL.revokeObjectURL(a.src); };
@@ -306,6 +333,15 @@ window.show = (() => {
             if (ia.ligada) prepararIA();
             falarNavegador(texto);
         }
+    }
+
+    function definirVolumeNarrador(v) {
+        volumeNarrador = Math.min(1, Math.max(0, Number(v)));
+        if (!Number.isFinite(volumeNarrador)) volumeNarrador = 1;
+        try { localStorage.setItem(CHAVE_VOLUME, String(volumeNarrador)); } catch { }
+        // muda também a fala que está tocando agora
+        if (ganhoAtual) ganhoAtual.gain.value = volumeNarrador;
+        else if (audioAtual) audioAtual.volume = volumeNarrador;
     }
 
     function vozIA() {
@@ -365,7 +401,9 @@ window.show = (() => {
         const b = document.createElement('button');
         b.id = 'ativar-som';
         b.className = 'ativar-som';
-        b.textContent = '🔊 Toque para ativar som e narrador';
+        // ícone "som" do conjunto do jogo (wwwroot/img/icones/som.svg)
+        b.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            + '<path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6a8 8 0 0 1 0 12"/></svg> Toque para ativar som e narrador';
         b.onclick = desbloquear;
         document.body.appendChild(b);
     }
@@ -433,10 +471,15 @@ window.show = (() => {
         ouvinteTeclas = e => {
             if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
             if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
-            const teclas = ['ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown', '1', '2', '3', '4'];
-            if (!teclas.includes(e.key)) return;
+            // WASD pela posição física da tecla (funciona em qualquer layout de teclado)
+            const wasd = { KeyW: 'ArrowUp', KeyA: 'ArrowLeft', KeyD: 'ArrowRight', KeyS: 'ArrowDown' };
+            const tecla = wasd[e.code] ?? e.key;
+            const teclas = ['ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown', '1', '2', '3', '4', 'Enter'];
+            if (!teclas.includes(tecla)) return;
+            // Enter num botão com foco já é o clique dele
+            if (tecla === 'Enter' && /^(BUTTON|A)$/.test(document.activeElement?.tagName)) return;
             e.preventDefault();
-            ref.invokeMethodAsync('Tecla', e.key).catch(() => { });
+            ref.invokeMethodAsync('Tecla', tecla).catch(() => { });
         };
         window.addEventListener('keydown', ouvinteTeclas);
     }
@@ -458,5 +501,376 @@ window.show = (() => {
         if (!prefs.narrador) calar();
     }
 
-    return { tocar, narrar, calar, vozes, definirVoz, vozIA, definirVozIA, definirVelocidade, testarVoz, velocidade: () => velocidade, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
+    // ---------- cenas: Roubo (ímã puxando os pontos) e Sobrevivência (eliminação) ----------
+    function jogadorCena(j, classe) {
+        const w = document.createElement('div');
+        w.className = 'cena-jogador ' + classe;
+        const foto = document.createElement('div');
+        foto.className = 'cena-foto';
+        if (j.img) { const im = new Image(); im.src = j.img; im.alt = ''; foto.appendChild(im); }
+        else { foto.textContent = j.inicial || '?'; foto.style.background = j.cor || '#6d33ff'; }
+        const nome = document.createElement('small');
+        nome.textContent = j.nome;
+        w.append(foto, nome);
+        return w;
+    }
+    function abrirCena(tipo, duracao) {
+        document.querySelector('.cena')?.remove();
+        const c = document.createElement('div');
+        c.className = 'cena cena-' + tipo;
+        c.setAttribute('aria-hidden', 'true');
+        c.addEventListener('click', () => c.remove());   // toque fecha
+        document.body.appendChild(c);
+        setTimeout(() => { c.classList.add('saindo'); setTimeout(() => c.remove(), 450); }, duracao);
+        return c;
+    }
+    function titulo(c, grande, texto) {
+        const t = document.createElement('div');
+        t.className = 'cena-titulo';
+        const b = document.createElement('b'); b.textContent = grande;
+        const s = document.createElement('span'); s.textContent = texto;
+        t.append(b, s);
+        c.appendChild(t);
+    }
+    const IMA = '<svg class="ima-desenho" viewBox="0 0 64 64"><path d="M14 8h12v22a6 6 0 0 0 12 0V8h12v22a18 18 0 0 1-36 0z" fill="#e3264b" stroke="#2a0b00" stroke-width="3" stroke-linejoin="round"/>'
+        + '<path d="M14 8h12v9H14zM38 8h12v9H38z" fill="#e8eef7" stroke="#2a0b00" stroke-width="3" stroke-linejoin="round"/><path d="M19 30a13 13 0 0 0 6 11" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/></svg>';
+
+    /** Roubo: quem acertou segura um ímã e puxa as moedas (pontos) do alvo. */
+    function cenaRoubo(d) {
+        const calmo = reduzirMovimento();
+        const c = abrirCena('roubo', calmo ? 2400 : 4300);
+        const palco = document.createElement('div');
+        palco.className = 'cena-palco';
+        const ladrao = jogadorCena(d.ladrao, 'ladrao');
+        const ima = document.createElement('div');
+        ima.className = 'ima';
+        ima.innerHTML = IMA + '<i></i><i></i><i></i>';
+        ladrao.appendChild(ima);
+        const ganho = document.createElement('b'); ganho.className = 'placa mais'; ganho.textContent = '+' + d.qtd;
+        ladrao.appendChild(ganho);
+        const vitima = jogadorCena(d.vitima, 'vitima');
+        const perda = document.createElement('b'); perda.className = 'placa menos'; perda.textContent = '-' + d.qtd;
+        vitima.appendChild(perda);
+        palco.append(ladrao, vitima);
+        c.appendChild(palco);
+        titulo(c, 'ROUBO!', `${d.ladrao.nome} puxou ${d.qtd} pontos de ${d.vitima.nome}`);
+        tocar('ima');
+        if (calmo) return;
+
+        // as moedas saem da vítima e voam até o ímã, uma atrás da outra
+        // (espera as entradas terminarem para medir as posições certas)
+        const entradas = c.getAnimations({ subtree: true })
+            .filter(an => ['entrar-esq', 'entrar-dir', 'ima-entrar'].includes(an.animationName))
+            .map(an => an.finished.catch(() => { }));
+        Promise.all(entradas).then(() => new Promise(r => setTimeout(r, 150))).then(() => {
+            if (!c.isConnected) return;
+            const a = ima.getBoundingClientRect(), b = vitima.querySelector('.cena-foto').getBoundingClientRect();
+            const x0 = b.left + b.width / 2, y0 = b.top + b.height / 2;
+            const n = Math.min(12, Math.max(5, Math.round(d.qtd / 10)));
+            for (let i = 0; i < n; i++) {
+                const m = document.createElement('span');
+                m.className = 'moeda';
+                m.style.left = x0 + (Math.random() - .5) * 30 + 'px';
+                m.style.top = y0 + (Math.random() - .5) * 30 + 'px';
+                m.style.setProperty('--dx', (a.right - 10 - x0) + 'px');
+                m.style.setProperty('--dy', (a.top + a.height / 2 - y0) + 'px');
+                m.style.setProperty('--arco', ((Math.random() - .5) * 140) + 'px');
+                m.style.animationDelay = (i * 130) + 'ms';
+                c.appendChild(m);
+                setTimeout(() => { if (c.isConnected) tocar('moeda'); }, i * 130 + 600);
+            }
+        });
+    }
+
+    // Objetos que voam na Sobrevivência (desenhos próprios, 64×64), cada um com o seu movimento
+    // pixel art em wwwroot/img/objetos (um arquivo por objeto); pré-carrega para não piscar no arremesso
+    const OBJETOS = Object.fromEntries(['picareta', 'porrete', 'bola', 'tronco', 'celular', 'frigideira', 'bomba', 'dispositivo', 'marreta', 'casco']
+        .map(n => [n, `img/objetos/${n}.webp`]));
+    Object.values(OBJETOS).forEach(src => { const i = new Image(); i.src = src; });
+    const NOMES_OBJETOS = {'picareta': 'uma picareta de diamante', 'porrete': 'o porrete sombrio', 'bola': 'uma pokébola', 'tronco': 'um tronco com espinhos', 'celular': 'um Nokia tijolão', 'frigideira': 'a frigideira', 'bomba': 'uma C4', 'dispositivo': 'a spike', 'marreta': 'uma marreta', 'casco': 'um casco vermelho'};
+    const objetoSvg = nome => `<img src="${OBJETOS[nome]}" class="objeto-svg obj-${nome}" alt="" draggable="false">`;
+
+    const espera = ms => new Promise(r => setTimeout(r, ms));
+    const anima = (el, quadros, ms, easing = 'linear') =>
+        el.animate(quadros, { duration: ms, easing, fill: 'forwards' }).finished.catch(() => { });
+
+    /** Movimento de cada objeto até o impacto (resolve na batida) e o que acontece depois. */
+    const MOVIMENTOS = {
+        // é erguida sobre a cabeça e desce numa picaretada (a ponta fica embaixo à direita)
+        picareta: async (v, p) => {
+            const x = p.x1 - p.foto * .3, y = p.y1 - p.foto * .45;
+            await anima(v, [p.em(p.x0, p.y0, 0, .9), p.em(x - 30, y - p.alto, -80, 1.3)], 480, 'ease-out');
+            await espera(110);
+            await anima(v, [p.em(x - 30, y - p.alto, -80, 1.3), p.em(x, y, 8, 1.3)], 150, 'cubic-bezier(.6,0,1,.6)');
+            p.c.classList.add('tremendo');
+            p.efeito('faiscas', p.x1, p.y1 - p.foto * .3);
+            p.efeito('estrelas-tontas', p.x1, p.y1 - p.foto * .55);
+            return () => anima(v, [p.em(x, y, 8, 1.3), p.em(x - 40, y - 50, -30, 1.2, .4), p.em(x - 70, p.chao + innerHeight, -120, 1)], 1000, 'ease-in');
+        },
+        // sobe para fora da tela e desce esmagando o chão
+        porrete: async (v, p) => {
+            // o desenho tem a cabeça embaixo à esquerda: girando -45° o cabo fica para cima
+            const y = p.y1 - p.foto * .3;
+            await anima(v, [p.em(p.x0, p.y0, 0, .9), p.em(p.x1, -160, -120, 1.6)], 420, 'ease-out');
+            await espera(120);
+            await anima(v, [p.em(p.x1, -160, -120, 1.6), p.em(p.x1 + 14, y, -45, 1.7)], 200, 'cubic-bezier(.6,0,1,.6)');
+            p.c.classList.add('tremendo');
+            p.marcaChao('rachadura');
+            return () => anima(v, [{ opacity: 1 }, { opacity: 0 }], 1400, 'ease-in');
+        },
+        // arremessada em arco girando; acerta em cheio e volta quicando
+        bola: async (v, p) => {
+            await anima(v, [p.em(p.x0, p.y0, 0, .8), p.em(p.mx, p.my - p.alto * .8, 360, 1.1, .5), p.em(p.x1, p.y1, 720, 1.15)], 520, 'cubic-bezier(.35,0,.65,1)');
+            p.efeito('anel-luz', p.x1, p.y1);
+            return async () => {
+                tocar('quique');
+                await anima(v, [p.em(p.x1, p.y1, 720, 1.15), p.em(p.x1 - 90, p.y1 - 100, 540, 1, .4), p.em(p.x1 - 150, p.chao - 20, 400, 1)], 700, 'ease-out');
+                tocar('quique');
+                anima(v, [p.em(p.x1 - 150, p.chao - 20, 400, 1), p.em(p.x1 - 200, p.chao - 70, 320, 1, .5), p.em(p.x1 - 240, p.chao - 20, 260, 1)], 500, 'ease-in-out');
+            };
+        },
+        // desliza pelo chão levantando poeira, bate e solta o impacto
+        tronco: async (v, p) => {
+            const ch = p.chao - 22;
+            tocar('rolar');
+            const poeira = setInterval(() => { const r = v.getBoundingClientRect(); p.efeito('poeira', r.left + r.width * .2, ch + 26); }, 100);
+            await anima(v, [p.em(p.x0, ch, 0, 1.1), p.em(p.mx, ch, 0, 1.1), p.em(p.x1 - 40, ch, -4, 1.2)], 620, 'cubic-bezier(.3,0,.9,.9)');
+            clearInterval(poeira);
+            p.c.classList.add('tremendo');
+            p.efeito('faiscas', p.x1 - 20, ch);
+            p.efeito('poeira', p.x1 - 20, ch + 20);
+            return () => anima(v, [p.em(p.x1 - 40, ch, -4, 1.2), p.em(p.x1 - 110, ch - 50, -20, 1.1, .35), p.em(p.x1 - 150, ch, 0, 1.1)], 1100, 'ease-out');
+        },
+        // reto e rápido, vibrando; quica e não quebra
+        celular: async (v, p) => {
+            p.efeito('rastro', p.x0, p.y0, p.x1, p.y1);
+            await anima(v, [p.em(p.x0, p.y0, 0, .9), p.em(p.mx, p.my, -12, 1.1, .5), p.em(p.x1, p.y1, 10, 1.1)], 360, 'linear');
+            return async () => {
+                await anima(v, [p.em(p.x1, p.y1, 10, 1.1), p.em(p.x1 - 70, p.y1 - 90, -200, 1, .4), p.em(p.x1 - 110, p.chao, -270, 1)], 800, 'ease-in');
+                p.efeito('intacto', p.x1 - 110, p.chao - 46);
+            };
+        },
+        // gira de lado e soa como sino
+        frigideira: async (v, p) => {
+            const q = []; for (let i = 0; i <= 8; i++) { const t = i / 8; q.push({ ...p.em(p.x0 + (p.x1 - p.x0) * t, p.y0 + (p.y1 - p.y0) * t - p.alto * Math.sin(Math.PI * t), i * 45, 1.1), transform: p.em(p.x0 + (p.x1 - p.x0) * t, p.y0 + (p.y1 - p.y0) * t - p.alto * Math.sin(Math.PI * t), i * 45, 1.1).transform + ` scaleX(${i % 2 ? .25 : 1})` }); }
+            await anima(v, q, 620);
+            p.efeito('ondas-som', p.x1, p.y1);
+            return () => anima(v, [p.em(p.x1, p.y1, 360, 1.1), p.em(p.x1 + 40, p.chao + innerHeight, 700, 1)], 900, 'ease-in');
+        },
+        // cai aos pés, apita e explode
+        bomba: async (v, p) => {
+            await anima(v, [p.em(p.x0, p.y0, 0, .8), p.em(p.mx, p.my - p.alto, 200, 1, .5), p.em(p.x1, p.chao - 26, 360, 1)], 650, 'cubic-bezier(.35,0,.65,1)');
+            v.classList.add('piscando');
+            for (const t of [0, 380, 640, 820, 940]) setTimeout(() => p.c.isConnected && tocar('bipe'), t);
+            await espera(1050);
+            p.explodir(p.x1, p.chao - 40); v.remove();
+            return () => { };
+        },
+        // cai, arma com as luzes pulsando e explode
+        dispositivo: async (v, p) => {
+            await anima(v, [p.em(p.x0, p.y0, 0, .8), p.em(p.mx, p.my - p.alto, 180, 1, .5), p.em(p.x1 + 10, p.chao - 24, 360, 1)], 620, 'cubic-bezier(.35,0,.65,1)');
+            v.classList.add('armando');
+            for (const t of [0, 300, 520, 680, 790, 870]) setTimeout(() => p.c.isConnected && tocar('bipe'), t);
+            await espera(950);
+            p.efeito('cupula', p.x1 + 10, p.chao - 24);
+            p.explodir(p.x1 + 10, p.chao - 40); v.remove();
+            return () => { };
+        },
+        // gira até a cabeça e dá uma marretada que achata
+        marreta: async (v, p) => {
+            const topo = p.y1 - p.foto * .75;
+            await anima(v, [p.em(p.x0, p.y0, 0, .9), p.em(p.mx, p.my - p.alto, 360, 1.2, .55), p.em(p.x1 + 20, topo, 640, 1.3)], 560, 'ease-out');
+            await anima(v, [p.em(p.x1 + 20, topo, 640, 1.3), p.em(p.x1 + 10, topo + 24, 690, 1.3)], 110, 'ease-in');
+            tocar('squeak');
+            p.vitima.classList.add('achatado');
+            p.efeito('estrelas-tontas', p.x1, p.y1 - p.foto * .55);
+            return () => anima(v, [p.em(p.x1 + 10, topo + 24, 690, 1.3), p.em(p.x1 + 60, topo - 40, 760, 1.2, .4), p.em(p.x1 + 90, p.chao + innerHeight, 900, 1)], 1000, 'ease-in');
+        },
+        // desliza pelo chão, bate e ricocheteia
+        casco: async (v, p) => {
+            const ch = p.chao - 20;
+            tocar('rolar');
+            await anima(v, [p.em(p.x0, ch, 0, 1), p.em(p.mx, ch, 8, 1.05, .5), p.em(p.x1 - 26, ch, -6, 1.1)], 480, 'linear');
+            p.efeito('faiscas', p.x1 - 20, ch);
+            return () => anima(v, [p.em(p.x1 - 26, ch, -6, 1.1), p.em(p.x1 - 160, ch - 40, 10, 1, .35), p.em(-160, ch, 0, 1)], 900, 'ease-out');
+        },
+    };
+
+    /** Sobrevivência: o atacante taca um objeto (sorteado) no alvo; se as vidas acabaram, ele cai e vira fantasma. */
+    function cenaEliminacao(d) {
+        const calmo = reduzirMovimento();
+        const nomes = Object.keys(OBJETOS);
+        const obj = d.objeto && OBJETOS[d.objeto] ? d.objeto : nomes[Math.floor(Math.random() * nomes.length)];
+        const c = abrirCena('eliminacao obj-' + obj + (d.eliminado ? ' eliminado' : ''), calmo ? 2600 : 5200);
+        c.innerHTML = '<span class="faixa-cinema cima"></span><span class="faixa-cinema baixo"></span><span class="clarao"></span>';
+        const palco = document.createElement('div');
+        palco.className = 'cena-palco';
+        const atacante = jogadorCena(d.atacante, 'atacante');
+        const vitima = jogadorCena(d.vitima, 'vitima');
+        const pow = document.createElement('span'); pow.className = 'pow';
+        vitima.appendChild(pow);
+        const marca = document.createElement('span'); marca.className = 'marca';   // "X" sobre a foto (desenhado no CSS)
+        vitima.appendChild(marca);
+        if (d.eliminado) {
+            vitima.appendChild(jogadorCena(d.vitima, 'fantasma'));
+        } else {
+            const coracao = document.createElement('span');
+            coracao.className = 'coracao-partido';
+            coracao.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-9.2-9.3C1.7 7.6 3.6 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.4 0 5.3 3.1 4.2 6.2C19.5 15.4 12 20 12 20z" fill="#ff4f6d" stroke="#fff" stroke-width="1.5"/><path d="M12 7.5 10.5 11l3 2-1.5 3.5" fill="none" stroke="#2a0b00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+            vitima.appendChild(coracao);
+        }
+        palco.append(atacante, vitima);
+        c.appendChild(palco);
+        titulo(c, d.eliminado ? 'ELIMINADO!' : 'PERDEU UMA VIDA!',
+            d.eliminado ? `${d.atacante.nome} tacou ${NOMES_OBJETOS[obj]} e tirou ${d.vitima.nome} do jogo`
+                        : `${d.atacante.nome} tacou ${NOMES_OBJETOS[obj]} em ${d.vitima.nome}`);
+
+        const voador = document.createElement('div');
+        voador.className = 'objeto-voando';
+        voador.innerHTML = objetoSvg(obj);
+        c.appendChild(voador);
+        tocar('suspense');
+
+        const impacto = () => {
+            if (!c.isConnected || c.classList.contains('impacto')) return;
+            c.classList.add('impacto');
+            tocar(obj === 'frigideira' ? 'clang' : 'golpe'); vibrar(180);
+            setTimeout(() => { if (c.isConnected) tocar(d.eliminado ? 'fantasma' : 'vida'); }, 650);
+        };
+
+        setTimeout(async () => {
+            if (!c.isConnected) return;
+            // mede as posições só depois que os dois terminaram de entrar
+            await Promise.all(c.getAnimations({ subtree: true })
+                .filter(an => ['entrar-esq', 'entrar-dir', 'arremessar'].includes(an.animationName))
+                .map(an => an.finished.catch(() => { })));
+            if (!c.isConnected) return;
+            const a = atacante.querySelector('.cena-foto').getBoundingClientRect();
+            const b = vitima.querySelector('.cena-foto').getBoundingClientRect();
+            const x0 = a.right - a.width * .15, y0 = a.top + a.height * .25;
+            const x1 = b.left + b.width * .5, y1 = b.top + b.height * .45;
+            const em = (x, y, rot = 0, esc = 1, offset) => {
+                const q = { transform: `translate(calc(-50% + ${x - x0}px), calc(-50% + ${y - y0}px)) rotate(${rot}deg) scale(${esc})` };
+                if (offset !== undefined) q.offset = offset;
+                return q;
+            };
+            const efeito = (classe, x, y, x2, y2) => {
+                const e = document.createElement('span');
+                e.className = 'efeito ' + classe;
+                e.style.left = x + 'px'; e.style.top = y + 'px';
+                if (x2 !== undefined) { e.style.width = Math.hypot(x2 - x, y2 - y) + 'px'; e.style.rotate = Math.atan2(y2 - y, x2 - x) + 'rad'; }
+                if (classe === 'intacto') e.textContent = 'nem arranhou!';
+                if (classe === 'estrelas-tontas') e.innerHTML = '<i></i><i></i><i></i>';
+                if (classe === 'faiscas' || classe === 'ondas-som') e.innerHTML = '<i></i><i></i><i></i><i></i><i></i><i></i>';
+                c.appendChild(e);
+                setTimeout(() => e.remove(), 2500);
+            };
+            const p = {
+                c, vitima, x0, y0, x1, y1, em, efeito,
+                mx: (x0 + x1) / 2, my: (y0 + y1) / 2, alto: Math.max(90, Math.abs(x1 - x0) * .3),
+                chao: b.bottom + 34, foto: b.height,
+                marcaChao: classe => efeito(classe, x1, b.bottom + 30),
+                explodir: (x, y) => {
+                    const boom = document.createElement('div');
+                    boom.className = 'explosao';
+                    boom.style.left = x + 'px'; boom.style.top = y + 'px';
+                    boom.innerHTML = '<i class="onda"></i><i class="bola"></i>' + Array.from({ length: 12 }, (_, i) => `<b style="--a:${i * 30}deg"></b>`).join('');
+                    c.appendChild(boom);
+                    c.classList.add('tremendo');
+                    tocar('explosao');
+                },
+            };
+            voador.style.left = x0 + 'px';
+            voador.style.top = y0 + 'px';
+            voador.classList.add('visivel');
+            tocar('arremesso');
+            if (calmo) { voador.style.transform = em(x1, y1).transform; impacto(); return; }
+            const depois = await MOVIMENTOS[obj](voador, p);
+            impacto();
+            await espera(obj === 'picareta' ? 0 : 120);
+            if (c.isConnected) depois?.();
+        }, calmo ? 0 : 550);
+    }
+
+    const TNT = '<svg class="tnt" viewBox="0 0 64 64"><path class="pavio" d="M32 19c0-7 5-12 13-12" fill="none" stroke="#7a5230" stroke-width="3.2" stroke-linecap="round"/>'
+        + '<rect x="12" y="21" width="13" height="36" rx="4" fill="#d7263d" stroke="#2a0b00" stroke-width="3"/><rect x="39" y="21" width="13" height="36" rx="4" fill="#d7263d" stroke="#2a0b00" stroke-width="3"/>'
+        + '<rect x="25.5" y="18" width="13" height="39" rx="4" fill="#f0435a" stroke="#2a0b00" stroke-width="3"/><path d="M16 26v24M29.5 23v27M43 26v24" stroke="#fff" stroke-opacity=".35" stroke-width="2.4" stroke-linecap="round"/>'
+        + '<rect x="9" y="33" width="46" height="10" rx="2.5" fill="#ffd23f" stroke="#2a0b00" stroke-width="3"/><path d="M17 33l-4 10M27 33l-4 10M37 33l-4 10M47 33l-4 10" stroke="#2a0b00" stroke-width="3"/>'
+        + '<g class="faisca"><circle cx="46" cy="7" r="5.5" fill="#ff9d2e"/><circle cx="46" cy="7" r="2.8" fill="#fff6c2"/></g></svg>';
+
+    /** Batata quente: a bomba voa de quem acertou para o próximo; na última pergunta, explode. */
+    function cenaBatata(d) {
+        const calmo = reduzirMovimento();
+        const passou = !!d.para;
+        const c = abrirCena('batata' + (d.explodiu ? ' explodiu' : ''), (passou ? 2600 : 900) + (d.explodiu ? 2600 : 900));
+        const palco = document.createElement('div');
+        palco.className = 'cena-palco';
+        const de = jogadorCena(d.de, 'de');
+        palco.appendChild(de);
+        const para = passou ? jogadorCena(d.para, 'para') : null;
+        if (para) palco.appendChild(para);
+        c.appendChild(palco);
+        const alvo = d.explodiu ? (para || de) : null;
+        if (alvo) {
+            const perda = document.createElement('b'); perda.className = 'placa menos'; perda.textContent = '-' + d.perda;
+            alvo.appendChild(perda);
+        }
+        titulo(c, 'BATATA QUENTE!', passou ? `${d.de.nome} acertou e passou a bomba para ${d.para.nome}`
+                                           : `${d.de.nome} errou e a bomba vai explodir…`);
+        const bomba = document.createElement('div');
+        bomba.className = 'bomba-voando';
+        bomba.innerHTML = TNT;
+        c.appendChild(bomba);
+        tocar('pavio');
+
+        const topo = el => { const r = el.querySelector('.cena-foto').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top - 8 }; };
+        const explodir = () => {
+            if (!c.isConnected || !alvo) return;
+            const pos = topo(alvo);
+            const r = alvo.querySelector('.cena-foto').getBoundingClientRect();
+            const boom = document.createElement('div');
+            boom.className = 'explosao';
+            boom.style.left = r.left + r.width / 2 + 'px';
+            boom.style.top = r.top + r.height / 2 + 'px';
+            boom.innerHTML = '<i class="onda"></i><i class="bola"></i>' + Array.from({ length: 12 }, (_, i) => `<b style="--a:${i * 30}deg"></b>`).join('');
+            c.appendChild(boom);
+            bomba.remove();
+            alvo.classList.add('queimado');
+            c.classList.add('tremendo');
+            c.querySelector('.cena-titulo').remove();
+            titulo(c, 'BUM!', `A bomba explodiu com ${d.explodiu.nome}` + (d.perda ? `: -${d.perda} pontos!` : '!'));
+            tocar('explosao'); vibrar([120, 60, 200]);
+        };
+
+        // espera os jogadores entrarem para medir as posições
+        const entradas = c.getAnimations({ subtree: true }).filter(an => ['entrar-esq', 'entrar-dir', 'surgir-meio'].includes(an.animationName))
+            .map(an => an.finished.catch(() => { }));
+        Promise.all(entradas).then(() => {
+            if (!c.isConnected) return;
+            const a = topo(de);
+            bomba.style.left = a.x + 'px';
+            bomba.style.top = a.y + 'px';
+            bomba.classList.add('visivel');
+            if (!passou) { setTimeout(explodir, calmo ? 100 : 1100); return; }
+            const b = topo(para);
+            const dx = b.x - a.x, alto = Math.max(110, Math.abs(dx) * .35);
+            setTimeout(() => {
+                if (!c.isConnected) return;
+                tocar('arremesso');
+                const voo = bomba.animate([
+                    { transform: 'translate(-50%, -100%) rotate(0)' },
+                    { transform: `translate(calc(-50% + ${dx * .5}px), calc(-100% - ${alto}px)) rotate(200deg) scale(1.15)`, offset: .5 },
+                    { transform: `translate(calc(-50% + ${dx}px), -100%) rotate(360deg)` },
+                ], { duration: calmo ? 1 : 900, easing: 'cubic-bezier(.4, 0, .6, 1)', fill: 'forwards' });
+                voo.finished.then(() => {
+                    if (!c.isConnected) return;
+                    para.classList.add('pegou');
+                    tocar('tique');
+                    if (d.explodiu) setTimeout(explodir, calmo ? 100 : 900);
+                }).catch(() => { });
+            }, calmo ? 0 : 700);
+        });
+    }
+
+    return { cenaBatata, cenaRoubo, cenaEliminacao, objetoSvg, objetos: Object.keys(OBJETOS), tocar, narrar, calar, vozes, definirVoz, vozIA, definirVozIA, definirVelocidade, testarVoz, velocidade: () => velocidade, volumeNarrador: () => volumeNarrador, definirVolumeNarrador, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
 })();

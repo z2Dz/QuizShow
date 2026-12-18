@@ -1,0 +1,27 @@
+@* Acontecimento da pergunta vindo do servidor ("🦝 Ana roubou..."): troca o emoji do começo por um ícone. *@
+@{
+    var (icone, texto) = Separar(Texto);
+}
+@if (icone is not null)
+{
+    <Icone Nome="@icone" Classe="@($"evento-{icone}")" />
+}
+@texto
+
+@code {
+    [Parameter, EditorRequired] public string Texto { get; set; } = "";
+
+    static readonly (string Emoji, string Icone)[] mapa =
+    [
+        ("⚡", "raio"), ("💣", "bomba"), ("✅", "check-circulo"), ("🦝", "mascara"),
+        ("💀", "caveira"), ("💔", "coracao-partido"), ("🏆", "trofeu"), ("🛡️", "check-circulo"), ("🧨", "tnt"), ("🎯", "alvo"), ("🎲", "fichas"), ("⚔️", "espadas"), ("💥", "bomba"),
+    ];
+
+    static (string?, string) Separar(string t)
+    {
+        foreach (var (emoji, icone) in mapa)
+            if (t.StartsWith(emoji, StringComparison.Ordinal))
+                return (icone, t[emoji.Length..].TrimStart('\uFE0F').TrimStart());
+        return (null, t);
+    }
+}

@@ -114,22 +114,59 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
         Placar = new();
     }
 
-    public Task AvancarAsync() =>
-        sb.Rpc("proxima_pergunta", new Dictionary<string, object> { ["p_sala"] = Sala!.Id });
-
-    /// <param name="alvo">No roubo e na sobrevivência: de quem roubar / tirar a vida (null = automático).</param>
-    public async Task ResponderAsync(int opcao, Guid? alvo = null)
+    /// <summary>
+    /// Avança o jogo. Com estado/índice, só avança se o jogo ainda estiver nesse momento
+    /// (todos os jogadores chamam quando o prazo acaba; o servidor avança uma vez só).
+    /// </summary>
+    public Task AvancarAsync(string? estado = null, int? indice = null)
     {
-        var args = new Dictionary<string, object>
+        var args = new Dictionary<string, object> { ["p_sala"] = Sala!.Id };
+        if (estado is not null) { args["p_estado"] = estado; args["p_indice"] = indice ?? Sala.Indice; }
+        return sb.Rpc("proxima_pergunta", args);
+    }
+
+    /// <summary>"Próxima": já vi a resposta. Quando todos confirmam, o servidor avança na hora.</summary>
+    public async Task ConfirmarProximaAsync(int indice)
+    {
+        await sb.Rpc("confirmar_proxima", new Dictionary<string, object>
+        {
+            ["p_sala"] = Sala!.Id,
+            ["p_indice"] = indice,
+        });
+        await CarregarPlacarAsync();
+        Mudou?.Invoke();
+    }
+
+    /// <summary>Aposta / Duelo: palpite de quem está de fora (dá para trocar até as opções aparecerem).</summary>
+    public async Task ApostarAsync(string palpite, int valor)
+    {
+        await sb.Rpc("apostar", new Dictionary<string, object>
+        {
+            ["p_sala"] = Sala!.Id,
+            ["p_palpite"] = palpite,
+            ["p_valor"] = valor,
+        });
+        await CarregarPlacarAsync();
+        Mudou?.Invoke();
+    }
+
+    public async Task ResponderAsync(int opcao)
+    {
+        await sb.Rpc("responder", new Dictionary<string, object>
         {
             ["p_sala"] = Sala!.Id,
             ["p_opcao"] = opcao,
-        };
-        if (alvo is not null) args["p_alvo"] = alvo.Value;
-        await sb.Rpc("responder", args);
+        });
         await CarregarPerguntaAsync();
         await CarregarPlacarAsync();
         Mudou?.Invoke();
+    }
+
+    /// <summary>Roubo / Sobrevivência: quem acertou primeiro escolhe a vítima.</summary>
+    public async Task EscolherAlvoAsync(Guid alvo)
+    {
+        await sb.Rpc("escolher_alvo", new Dictionary<string, object> { ["p_sala"] = Sala!.Id, ["p_alvo"] = alvo });
+        await AtualizarRodadaAsync();
     }
 
     /// <summary>Quem foi sorteado escolhe o tema; a rodada começa na hora.</summary>

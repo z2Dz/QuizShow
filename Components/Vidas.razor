@@ -1,0 +1,21 @@
+@* Vidas da Sobrevivência: corações cheios (ou a caveira de quem foi eliminado). *@
+<span class="vidas" title="@(Eliminado ? "eliminado" : $"{Quantidade} vidas")">
+    @if (Eliminado)
+    {
+        <Icone Nome="caveira" Classe="caveira" />
+        @if (MostrarTexto) { <text> eliminado</text> }
+    }
+    else
+    {
+        @for (var i = 0; i < Math.Max(0, Quantidade); i++)
+        {
+            <Icone Nome="coracao" Cheio="true" Classe="vida" />
+        }
+    }
+</span>
+
+@code {
+    [Parameter] public int Quantidade { get; set; }
+    [Parameter] public bool Eliminado { get; set; }
+    [Parameter] public bool MostrarTexto { get; set; }
+}

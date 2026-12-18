@@ -24,6 +24,10 @@ public class Sala : BaseModel
     [Column("resolvida")] public int Resolvida { get; set; } = -1;
     [Column("temas_opcoes")] public List<string> TemasOpcoes { get; set; } = new();
     [Column("escolhe_tema")] public Guid? EscolheTema { get; set; }
+    /// <summary>Batata quente: quem está com a bomba (só ele responde).</summary>
+    [Column("batata")] public Guid? Batata { get; set; }
+    /// <summary>Aposta (1) / Duelo (2): quem responde a pergunta atual.</summary>
+    [Column("escalados")] public List<Guid> Escalados { get; set; } = new();
 
     public int TotalRodadas => Modos.Count;
     public string ModoAtual => Rodada >= 0 && Rodada < Modos.Count ? Modos[Rodada] : "classica";
@@ -60,6 +64,11 @@ public class PerguntaAtual
     [JsonPropertyName("meus_pontos")] public int? MeusPontos { get; set; }
     [JsonPropertyName("eventos")] public string[] Eventos { get; set; } = [];
     [JsonPropertyName("fim_de_jogo")] public bool FimDeJogo { get; set; }
+    /// <summary>Roubo / Sobrevivência: quem acertou primeiro e está escolhendo a vítima.</summary>
+    [JsonPropertyName("escolhe_alvo")] public Guid? EscolheAlvo { get; set; }
+    [JsonPropertyName("alvo_ate")] public DateTimeOffset? AlvoAte { get; set; }
+    /// <summary>Quando a resposta foi revelada; o jogo avança sozinho 10 s depois.</summary>
+    [JsonPropertyName("revelada_em")] public DateTimeOffset? ReveladaEm { get; set; }
 
     public bool Revelada => RespostaCorreta is not null;
     public bool Acertei => Revelada && MinhaOpcao == RespostaCorreta;
@@ -76,6 +85,19 @@ public class ItemPlacar
     [JsonPropertyName("vidas")] public int Vidas { get; set; }
     [JsonPropertyName("eliminado")] public bool Eliminado { get; set; }
     [JsonPropertyName("avatar")] public string? Avatar { get; set; }
+    /// <summary>Quanto tempo levou para responder a pergunta atual (ms), se respondeu.</summary>
+    [JsonPropertyName("tempo_ms")] public int? TempoMs { get; set; }
+    /// <summary>Se acertou a pergunta atual (só depois da revelação).</summary>
+    [JsonPropertyName("acertou")] public bool? Acertou { get; set; }
+    /// <summary>Batata quente: está com a bomba.</summary>
+    [JsonPropertyName("batata")] public bool Batata { get; set; }
+    /// <summary>Já apertou "Próxima" depois da revelação.</summary>
+    [JsonPropertyName("pronto")] public bool Pronto { get; set; }
+    /// <summary>Aposta / Duelo: foi escalado para responder.</summary>
+    [JsonPropertyName("escalado")] public bool Escalado { get; set; }
+    /// <summary>Aposta: "acerta" | "erra"; Duelo: id de quem vai vencer (o dos outros só depois que fecha).</summary>
+    [JsonPropertyName("palpite")] public string? Palpite { get; set; }
+    [JsonPropertyName("valor_aposta")] public int? ValorAposta { get; set; }
 }
 
 /// <summary>Imagens de avatar (wwwroot/img/avatares/&lt;id&gt;.webp).</summary>
@@ -102,28 +124,48 @@ public class Categoria
 }
 
 /// <summary>Nome, ícone e regra de cada modo de rodada (as regras valem de verdade no schema.sql).</summary>
+/// <param name="Icone">Nome do ícone (Components/Icones.cs).</param>
 public sealed record ModoRodada(string Id, string Nome, string Icone, string Regra);
 
 public static class ModosRodada
 {
     static readonly Dictionary<string, ModoRodada> todos = new[]
     {
-        new ModoRodada("classica", "Clássica", "🎯",
+        new ModoRodada("classica", "Clássica", "alvo",
             "Acertou, ganhou 100 pontos + até 50 de bônus por rapidez."),
-        new ModoRodada("dobro", "Pontos em dobro", "💰",
-            "Rodada final: todo acerto vale o dobro. Hora da virada!"),
-        new ModoRodada("roubo", "Roubo", "🦝",
-            "Escolha um alvo: se acertar, rouba 100 pontos dele."),
-        new ModoRodada("vidas", "Sobrevivência", "❤️",
-            "Todos têm 3 vidas. Escolha um alvo: se acertar, tira uma vida dele. " +
-            "Perdeu todas: eliminado da rodada e −100. Quem sobreviver ganha +100."),
-        new ModoRodada("simnao", "Sim ou Não", "👍",
+        new ModoRodada("dobro", "Pontos em dobro", "moedas",
+            "Todo acerto vale o dobro: 200 pontos + até 100 de bônus por rapidez. Hora da virada!"),
+        new ModoRodada("roubo", "Roubo", "mascara",
+            "Quem acertar primeiro encerra a pergunta e escolhe de quem roubar 100 pontos."),
+        new ModoRodada("vidas", "Sobrevivência", "coracao",
+            "Quem acertar primeiro encerra a pergunta e escolhe quem perde uma vida. " +
+            "Sem vidas, está fora da rodada. O último sobrevivente ganha 300!"),
+        new ModoRodada("simnao", "Sim ou Não", "polegar",
             "Só duas opções e 10 segundos para responder."),
-        new ModoRodada("relampago", "Relâmpago", "⚡",
+        new ModoRodada("relampago", "Relâmpago", "raio",
             "Quem acertar primeiro leva 200 e a pergunta acaba na hora. Os outros não pontuam!"),
-        new ModoRodada("tudo_ou_nada", "Tudo ou nada", "💣",
+        new ModoRodada("tudo_ou_nada", "Tudo ou nada", "bomba",
             "Acertou: 150 + bônus. Errou ou não respondeu: perde 100."),
+        new ModoRodada("batata", "Batata quente", "tnt",
+            "Uma bomba fica com um jogador e só ele responde. Acertou: ganha 100 + bônus e passa a bomba " +
+            "para o próximo. Errou: a bomba continua com ele. Na última pergunta da rodada ela explode " +
+            "com quem estiver segurando: -200 pontos!"),
+        new ModoRodada("aposta", "Aposta", "fichas",
+            "A cada pergunta, um jogador da vez responde sozinho e vale 150 + bônus. Os outros têm 10 segundos " +
+            "para apostar 100, 150, 200 ou 250 se ele vai acertar ou errar: acertou o palpite, ganha; errou, perde."),
+        new ModoRodada("duelo", "Duelo", "espadas",
+            "A cada pergunta, dois jogadores sorteados se enfrentam: quem acertar mais rápido leva 200. " +
+            "Os outros têm 10 segundos para apostar no vencedor (100 a 250). Se ninguém acertar, as apostas voltam."),
     }.ToDictionary(m => m.Id);
+
+    /// <summary>Todos os modos, na ordem da vitrine da tela inicial.</summary>
+    public static readonly string[] Ordem = ["classica", "roubo", "vidas", "batata", "aposta", "duelo", "relampago", "tudo_ou_nada", "simnao", "dobro"];
+
+    /// <summary>Modos em que alguns respondem e os outros apostam.</summary>
+    public static bool TemApostas(string? id) => id is "aposta" or "duelo";
+
+    /// <summary>Valores que dá para apostar (precisam bater com apostar() no schema.sql).</summary>
+    public static readonly int[] ValoresAposta = [100, 150, 200, 250];
 
     public static ModoRodada Obter(string? id) =>
         id is not null && todos.TryGetValue(id, out var m) ? m : todos["classica"];

@@ -12,10 +12,12 @@
 -- Como o jogo funciona
 --   * Na criação da sala o host escolhe a meta (1000, 2000 ou 3000 pontos),
 --     que define o número de rodadas (3, 5 ou 7), com 5 perguntas cada.
---   * Cada rodada tem um modo: a 1ª é sempre "classica", a última é sempre
---     "dobro" e as do meio são modos especiais sorteados.
+--   * Cada rodada tem um modo, sorteado na criação da sala (sem repetir):
+--     classica, roubo, vidas, simnao, relampago, tudo_ou_nada, batata, aposta, duelo ou dobro.
+--   * Depois da revelação, todos apertando "Próxima" avança na hora (senão, 10 s).
 --   * Na abertura de cada rodada um jogador é sorteado (em rodízio) para escolher
---     o tema entre 3 opções; as perguntas da rodada são sorteadas desse tema.
+--     o tema entre 4 opções; as perguntas da rodada são sorteadas desse tema.
+--   * Depois de cada resposta revelada, o jogo avança sozinho em 10 s.
 --   * A ordem das opções é embaralhada a cada pergunta.
 --   * No roubo e na sobrevivência cada jogador escolhe o alvo (de quem roubar /
 --     de quem tirar a vida). Sem escolha, o alvo é o adversário com mais pontos.
@@ -42,7 +44,8 @@ begin
                         'gerar_codigo', 'eh_jogador', 'validar_nome',
                         'aplicar_pontos', 'resolver_pergunta', 'tempo_da_pergunta',
                         'abrir_rodada', 'iniciar_pergunta', 'tempo_leitura',
-                        'escolher_tema', 'votar_tema', 'definir_tema', 'validar_avatar')
+                        'escolher_tema', 'votar_tema', 'definir_tema', 'validar_avatar',
+                        'escolher_alvo', 'vidas_da_rodada', 'confirmar_proxima', 'proximo_da_batata', 'apostar')
   loop
     execute 'drop function ' || f.assinatura;
   end loop;
@@ -92,6 +95,16 @@ create table if not exists respostas (
   primary key (sala_id, user_id, indice)        -- impede responder duas vezes
 );
 
+-- Aposta / Duelo: palpites de quem está de fora (até as opções aparecerem)
+create table if not exists apostas (
+  sala_id  uuid not null references salas on delete cascade,
+  indice   int  not null,
+  user_id  uuid not null,
+  palpite  text not null,   -- Aposta: 'acerta' | 'erra'; Duelo: user_id de quem vai vencer
+  valor    int  not null,
+  primary key (sala_id, indice, user_id)
+);
+
 -- Tudo o que mexeu nos pontos (e os acontecimentos de cada pergunta: roubos, vidas...)
 create table if not exists eventos (
   id       bigint generated always as identity primary key,
@@ -123,11 +136,21 @@ alter table respostas add column if not exists criada_em       timestamptz not n
 alter table respostas add column if not exists pontos          int  not null default 0;
 alter table salas     add column if not exists temas_opcoes    text[] not null default '{}';
 alter table salas     add column if not exists ordem           int[]  not null default '{}';  -- ordem embaralhada das opções
+alter table salas     add column if not exists revelada_em     timestamptz;                   -- quando a resposta foi revelada (avanço automático)
 alter table salas     add column if not exists escolhe_tema    uuid;                          -- quem escolhe o tema da rodada
 alter table salas     add column if not exists escolheram      uuid[] not null default '{}';  -- quem já escolheu (rodízio)
 alter table jogadores add column if not exists voto_tema       text;
 alter table jogadores add column if not exists avatar          text;   -- imagem escolhida (wwwroot/img/avatares/<avatar>.webp)
 alter table respostas add column if not exists alvo            uuid;
+-- Roubo / Sobrevivência: quem acertou primeiro escolhe a vítima até alvo_ate
+alter table salas     add column if not exists escolhe_alvo    uuid;
+alter table salas     add column if not exists alvo_ate        timestamptz;
+-- Batata quente: quem está com a bomba (só ele responde)
+alter table salas     add column if not exists batata          uuid;
+-- Quem já apertou "Próxima" depois da revelação (todos apertaram: avança na hora)
+alter table salas     add column if not exists prontos         uuid[] not null default '{}';
+-- Aposta (1) / Duelo (2): quem foi escalado para responder a pergunta atual
+alter table salas     add column if not exists escalados       uuid[] not null default '{}';
 alter table respostas alter column pontos set default 0;     -- coluna antiga, não usada mais
 alter table salas     alter column categoria drop not null;  -- coluna antiga, não usada mais
 alter table salas     alter column categoria set default '';
@@ -143,6 +166,7 @@ alter table salas add constraint salas_estado_check check (estado in ('lobby', '
 alter table perguntas enable row level security;  -- sem policy: ninguém lê direto
 alter table respostas enable row level security;  -- sem policy: ninguém lê direto
 alter table eventos   enable row level security;  -- sem policy: ninguém lê direto
+alter table apostas   enable row level security;  -- sem policy: ninguém lê direto
 alter table salas     enable row level security;
 alter table jogadores enable row level security;
 
@@ -155,7 +179,7 @@ create policy "ler jogadores" on jogadores for select to authenticated using (tr
 
 -- Projetos novos do Supabase não liberam as tabelas para a API sozinhos.
 -- Os jogadores só leem salas e jogadores (o Realtime também precisa disso).
-revoke all on salas, jogadores, perguntas, respostas, eventos from anon, authenticated;
+revoke all on salas, jogadores, perguntas, respostas, eventos, apostas from anon, authenticated;
 grant select on salas, jogadores to authenticated;
 
 -- ---------------------------------------------------------------------
@@ -248,17 +272,20 @@ declare
   v_bonus int;
   v_primeiro boolean := false;
   v_qtd int;
+  v_achou boolean;
 begin
   -- Checagem rápida sem trava (esta função é chamada com frequência)
   if not exists (select 1 from salas x
                  where x.id = p_sala and x.estado = 'pergunta'
-                   and x.resolvida < x.indice and now() >= x.pergunta_fim) then
+                   and x.resolvida < x.indice and now() >= x.pergunta_fim
+                   and (x.escolhe_alvo is null or now() >= x.alvo_ate)) then
     return;
   end if;
 
   select * into s from salas where id = p_sala for update;
-  if s.estado <> 'pergunta' or s.resolvida >= s.indice or now() < s.pergunta_fim then
-    return;  -- outro jogador resolveu enquanto esperávamos a trava
+  if s.estado <> 'pergunta' or s.resolvida >= s.indice or now() < s.pergunta_fim
+     or (s.escolhe_alvo is not null and now() < s.alvo_ate) then
+    return;  -- outro jogador resolveu enquanto esperávamos a trava (ou o alvo ainda está sendo escolhido)
   end if;
 
   v_modo  := coalesce(s.modos[s.rodada + 1], 'classica');
@@ -291,42 +318,11 @@ begin
         when 'tudo_ou_nada' then
           perform aplicar_pontos(p_sala, s.indice, r.user_id, 150 + v_bonus, null);
 
-        when 'roubo' then
-          -- rouba 100 do alvo escolhido (se ele ainda tiver pontos);
-          -- sem escolha, do adversário com mais pontos
-          v_alvo := null;
-          select j.user_id, j.nome into v_alvo, v_alvo_nome
-          from jogadores j
-          where j.sala_id = p_sala and j.user_id <> r.user_id and j.pontos > 0
-          order by (j.user_id = r.alvo) desc, j.pontos desc, random() limit 1;
-          if v_alvo is not null then
-            v_qtd := -aplicar_pontos(p_sala, s.indice, v_alvo, -100, null);
-            perform aplicar_pontos(p_sala, s.indice, r.user_id, v_qtd + v_bonus,
-              format('🦝 %s roubou %s pontos de %s', r.nome, v_qtd, v_alvo_nome));
-          else
-            perform aplicar_pontos(p_sala, s.indice, r.user_id, 100 + v_bonus, null);
-          end if;
+        when 'roubo', 'vidas' then
+          null;  -- só quem acertou primeiro age (calculado depois do laço)
 
-        when 'vidas' then
-          perform aplicar_pontos(p_sala, s.indice, r.user_id, 100 + v_bonus, null);
-          -- tira uma vida do alvo escolhido (se ele ainda estiver vivo);
-          -- sem escolha, do adversário vivo com mais pontos
-          v_alvo := null;
-          select j.user_id, j.nome, j.vidas into v_alvo, v_alvo_nome, v_alvo_vidas
-          from jogadores j
-          where j.sala_id = p_sala and j.user_id <> r.user_id and j.vidas > 0
-          order by (j.user_id = r.alvo) desc, j.pontos desc, random() limit 1;
-          if v_alvo is not null then
-            update jogadores j set vidas = j.vidas - 1
-             where j.sala_id = p_sala and j.user_id = v_alvo;
-            if v_alvo_vidas - 1 <= 0 then
-              perform aplicar_pontos(p_sala, s.indice, v_alvo, -100,
-                format('💀 %s tirou a última vida de %s, que foi eliminado e perdeu 100!', r.nome, v_alvo_nome));
-            else
-              perform aplicar_pontos(p_sala, s.indice, v_alvo, 0,
-                format('💔 %s tirou uma vida de %s', r.nome, v_alvo_nome));
-            end if;
-          end if;
+        when 'batata', 'aposta', 'duelo' then
+          null;  -- calculado depois do laço
 
         else -- classica, simnao
           perform aplicar_pontos(p_sala, s.indice, r.user_id, 100 + v_bonus, null);
@@ -351,17 +347,177 @@ begin
     end loop;
   end if;
 
-  -- Sobrevivência: no fim da rodada, quem ainda tem vida ganha 100
-  if v_modo = 'vidas'
-     and (s.indice + 1) % s.por_rodada = 0 then
-    for r in select j.user_id, j.nome from jogadores j where j.sala_id = p_sala and j.vidas > 0 loop
-      perform aplicar_pontos(p_sala, s.indice, r.user_id, 100,
-        format('🛡️ %s sobreviveu à rodada: +100', r.nome));
+  -- Roubo / Sobrevivência: o primeiro a acertar escolhe a vítima
+  -- (se não escolheu a tempo, vai o adversário com mais pontos).
+  if v_modo in ('roubo', 'vidas') then
+    select a.user_id, a.alvo, j.nome into r
+    from respostas a
+    join jogadores j on j.sala_id = a.sala_id and j.user_id = a.user_id
+    where a.sala_id = p_sala and a.indice = s.indice and a.opcao = p.resposta_correta
+    order by a.criada_em, a.user_id limit 1;
+
+    if found then
+      v_alvo := null;
+      select j.user_id, j.nome, j.vidas into v_alvo, v_alvo_nome, v_alvo_vidas
+      from jogadores j
+      where j.sala_id = p_sala and j.user_id <> r.user_id
+        and (case when v_modo = 'roubo' then j.pontos > 0 else j.vidas > 0 end)
+      order by (j.user_id = r.alvo) desc, j.pontos desc, random() limit 1;
+
+      if v_alvo is null then
+        -- ninguém para atacar (jogando sozinho ou ninguém com pontos): ganha 100 normal
+        perform aplicar_pontos(p_sala, s.indice, r.user_id, 100,
+          format('✅ %s acertou primeiro e levou 100', r.nome));
+      elsif v_modo = 'roubo' then
+        v_qtd := -aplicar_pontos(p_sala, s.indice, v_alvo, -100, null);
+        perform aplicar_pontos(p_sala, s.indice, r.user_id, v_qtd,
+          format('🦝 %s acertou primeiro e roubou %s pontos de %s', r.nome, v_qtd, v_alvo_nome));
+      else
+        update jogadores j set vidas = j.vidas - 1
+         where j.sala_id = p_sala and j.user_id = v_alvo;
+        perform aplicar_pontos(p_sala, s.indice, v_alvo, 0,
+          case when v_alvo_vidas - 1 <= 0
+               then format('💀 %s acertou primeiro e eliminou %s!', r.nome, v_alvo_nome)
+               else format('💔 %s acertou primeiro e tirou uma vida de %s', r.nome, v_alvo_nome) end);
+
+        -- sobrou só um vivo: ele vence a rodada de sobrevivência
+        if (select count(*) from jogadores j where j.sala_id = p_sala) >= 2
+           and (select count(*) from jogadores j where j.sala_id = p_sala and j.vidas > 0) = 1 then
+          select j.user_id, j.nome into v_alvo, v_alvo_nome
+          from jogadores j where j.sala_id = p_sala and j.vidas > 0;
+          perform aplicar_pontos(p_sala, s.indice, v_alvo, 300,
+            format('🏆 %s é o último sobrevivente e ganhou 300!', v_alvo_nome));
+        end if;
+      end if;
+    end if;
+  end if;
+
+  -- Batata quente: acertou, ganha os pontos e passa a bomba para o próximo.
+  -- Errou ou não respondeu: a bomba continua com ele. Na última pergunta
+  -- da rodada a bomba explode com quem estiver segurando (-200).
+  if v_modo = 'batata' and s.batata is not null then
+    select j.nome into v_alvo_nome from jogadores j where j.sala_id = p_sala and j.user_id = s.batata;
+    select a.opcao, a.criada_em into r
+    from respostas a where a.sala_id = p_sala and a.indice = s.indice and a.user_id = s.batata;
+    v_achou := found;
+
+    if v_achou and r.opcao = p.resposta_correta then
+      v_bonus := greatest(0, round(50 * (1 - least(extract(epoch from r.criada_em - s.pergunta_inicio), v_tempo) / v_tempo)))::int;
+      v_alvo := proximo_da_batata(p_sala, s.batata);
+      perform aplicar_pontos(p_sala, s.indice, s.batata, 100 + v_bonus,
+        case when v_alvo = s.batata then format('🧨 %s acertou e segurou a bomba', v_alvo_nome)
+             else format('🧨 %s acertou e passou a bomba para %s', v_alvo_nome,
+                         (select j.nome from jogadores j where j.sala_id = p_sala and j.user_id = v_alvo)) end);
+      s.batata := v_alvo;
+      update salas set batata = v_alvo where id = p_sala;
+    else
+      perform aplicar_pontos(p_sala, s.indice, s.batata, 0,
+        format('🧨 %s %s e continua com a bomba', v_alvo_nome,
+               case when v_achou then 'errou' else 'não respondeu' end));
+    end if;
+
+    if (s.indice + 1) % s.por_rodada = 0 then
+      select j.nome into v_alvo_nome from jogadores j where j.sala_id = p_sala and j.user_id = s.batata;
+      v_qtd := -aplicar_pontos(p_sala, s.indice, s.batata, -200, null);
+      perform aplicar_pontos(p_sala, s.indice, s.batata, 0,
+        format('💥 A bomba explodiu com %s: -%s pontos!', v_alvo_nome, v_qtd));
+    end if;
+  end if;
+
+  -- Aposta: o escalado ganha 150 + bônus se acertar; quem apostou certo ganha o valor, quem errou perde.
+  -- Duelo: o mais rápido dos dois a acertar vence (+200); quem apostou nele ganha, no outro perde.
+  if v_modo in ('aposta', 'duelo') then
+    v_alvo := null;
+    select a.user_id, a.criada_em, j.nome into r
+    from respostas a join jogadores j on j.sala_id = a.sala_id and j.user_id = a.user_id
+    where a.sala_id = p_sala and a.indice = s.indice and a.opcao = p.resposta_correta
+      and a.user_id = any (s.escalados)
+    order by a.criada_em, a.user_id limit 1;
+    v_achou := found;
+    if v_achou then
+      v_alvo := r.user_id;
+      v_alvo_nome := r.nome;
+      v_bonus := greatest(0, round(50 * (1 - least(extract(epoch from r.criada_em - s.pergunta_inicio), v_tempo) / v_tempo)))::int;
+    end if;
+
+    if v_modo = 'aposta' then
+      select j.nome into v_alvo_nome from jogadores j where j.sala_id = p_sala and j.user_id = s.escalados[1];
+      if v_achou then
+        perform aplicar_pontos(p_sala, s.indice, v_alvo, 150 + v_bonus, format('🎯 %s acertou e levou %s!', v_alvo_nome, 150 + v_bonus));
+      else
+        perform aplicar_pontos(p_sala, s.indice, s.escalados[1], 0, format('🎯 %s errou!', v_alvo_nome));
+      end if;
+    elsif v_achou then
+      perform aplicar_pontos(p_sala, s.indice, v_alvo, 200,
+        format('⚔️ %s venceu o duelo contra %s e levou 200!', v_alvo_nome,
+               (select j.nome from jogadores j where j.sala_id = p_sala and j.user_id = any (s.escalados) and j.user_id <> v_alvo limit 1)));
+    else
+      perform aplicar_pontos(p_sala, s.indice, s.escalados[1], 0, '⚔️ Ninguém acertou: o duelo empatou e as apostas voltam');
+    end if;
+
+    for r in
+      select b.user_id, b.palpite, b.valor, j.nome from apostas b
+      join jogadores j on j.sala_id = b.sala_id and j.user_id = b.user_id
+      where b.sala_id = p_sala and b.indice = s.indice order by j.entrou_em
+    loop
+      continue when v_modo = 'duelo' and v_alvo is null;
+      if (v_modo = 'aposta' and r.palpite = case when v_achou then 'acerta' else 'erra' end)
+         or (v_modo = 'duelo' and r.palpite = v_alvo::text) then
+        perform aplicar_pontos(p_sala, s.indice, r.user_id, r.valor, format('🎲 %s apostou certo e ganhou %s', r.nome, r.valor));
+      else
+        v_qtd := -aplicar_pontos(p_sala, s.indice, r.user_id, -r.valor, null);
+        perform aplicar_pontos(p_sala, s.indice, r.user_id, 0, case when v_qtd > 0 then format('🎲 %s apostou errado e perdeu %s', r.nome, v_qtd)
+                       else format('🎲 %s apostou errado (sem pontos para perder)', r.nome) end);
+      end if;
     end loop;
   end if;
 
-  update salas set resolvida = s.indice where id = p_sala;
+  update salas set resolvida = s.indice, revelada_em = now() where id = p_sala;
 end $$;
+
+-- Aposta / Duelo: quem está de fora aposta até as opções aparecerem (dá para trocar).
+create or replace function apostar(p_sala uuid, p_palpite text, p_valor int)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare s salas; v_modo text;
+begin
+  select * into s from salas where id = p_sala;
+  if not found or not eh_jogador(p_sala) then raise exception 'Você não está nesta sala'; end if;
+  v_modo := coalesce(s.modos[s.rodada + 1], 'classica');
+  if s.estado <> 'pergunta' or v_modo not in ('aposta', 'duelo') then raise exception 'Não há apostas agora'; end if;
+  if now() >= s.pergunta_inicio then raise exception 'As apostas fecharam'; end if;
+  if auth.uid() = any (s.escalados) then raise exception 'Quem responde não aposta'; end if;
+  if p_valor not in (100, 150, 200, 250) then raise exception 'Aposte 100, 150, 200 ou 250'; end if;
+  if (v_modo = 'aposta' and p_palpite not in ('acerta', 'erra'))
+     or (v_modo = 'duelo' and p_palpite not in (select x::text from unnest(s.escalados) x)) then
+    raise exception 'Palpite inválido';
+  end if;
+
+  insert into apostas (sala_id, indice, user_id, palpite, valor)
+  values (p_sala, s.indice, auth.uid(), p_palpite, p_valor)
+  on conflict (sala_id, indice, user_id) do update set palpite = excluded.palpite, valor = excluded.valor;
+end $$;
+
+-- Batata quente: o próximo jogador da roda (ordem de entrada na sala)
+create or replace function proximo_da_batata(p_sala uuid, p_atual uuid)
+returns uuid language sql stable security definer set search_path = public as $$
+  with roda as (
+    select j.user_id, row_number() over (order by j.entrou_em, j.user_id) as n,
+           count(*) over () as total
+    from jogadores j where j.sala_id = p_sala
+  )
+  select coalesce(
+    (select b.user_id from roda a join roda b on b.n = a.n % a.total + 1 where a.user_id = p_atual),
+    (select user_id from roda order by random() limit 1));
+$$;
+
+-- Vidas na Sobrevivência: dá para sobrar um só dentro das perguntas da rodada
+-- (2 jogadores: 3 vidas; 3: 2 vidas; 4 ou mais: 1 vida).
+create or replace function vidas_da_rodada(p_sala uuid)
+returns int language sql stable security definer set search_path = public as $$
+  select least(3, greatest(1, s.por_rodada / greatest(1, (select count(*)::int from jogadores j where j.sala_id = s.id) - 1)))
+  from salas s where s.id = p_sala;
+$$;
 
 -- Mostra a tela de abertura da rodada: sorteia quem escolhe o tema e
 -- separa até 3 temas (todo mundo volta a ter 3 vidas).
@@ -391,7 +547,7 @@ begin
       group by p.categoria having count(*) >= s.por_rodada
     ) x
     order by (x.categoria = any (s.categorias)), random()
-    limit 3);
+    limit 4);
   if coalesce(array_length(v_opcoes, 1), 0) = 0 then
     v_opcoes := array['Variados'];
   end if;
@@ -399,9 +555,9 @@ begin
   update salas
      set estado = 'rodada', rodada = p_rodada, temas_opcoes = v_opcoes,
          escolhe_tema = v_escolhe, escolheram = v_escolheram || v_escolhe,
-         pergunta_inicio = now(), pergunta_fim = now()
+         pergunta_inicio = now(), pergunta_fim = now(), prontos = '{}', batata = null
    where id = p_sala;
-  update jogadores set vidas = 3 where sala_id = p_sala;
+  update jogadores set vidas = coalesce(vidas_da_rodada(p_sala), 3) where sala_id = p_sala;
 end $$;
 
 -- Fixa o tema da rodada (p_tema nulo: sorteia uma das opções) e sorteia as perguntas.
@@ -441,7 +597,7 @@ end $$;
 -- Começa a pergunta de número p_indice
 create or replace function iniciar_pergunta(p_sala uuid, p_indice int)
 returns void language plpgsql security definer set search_path = public as $$
-declare s salas; v_tempo int; v_leitura int;
+declare s salas; v_tempo int; v_leitura int; v_modo text; v_escalados uuid[];
 begin
   select * into s from salas where id = p_sala;
   select tempo_da_pergunta(coalesce(s.modos[s.rodada + 1], 'classica'), p.tempo_segundos),
@@ -450,6 +606,20 @@ begin
   from perguntas p where p.id = s.perguntas_ids[p_indice + 1];
   v_tempo := coalesce(v_tempo, 15);
   v_leitura := coalesce(v_leitura, 3);
+  v_modo := coalesce(s.modos[s.rodada + 1], 'classica');
+
+  -- Aposta: um jogador da vez (roda). Duelo: dois sorteados (evita repetir a dupla anterior).
+  -- Quem está de fora tem 10 s para apostar antes das opções aparecerem.
+  if v_modo = 'aposta' then
+    v_escalados := array[proximo_da_batata(p_sala, case when p_indice % s.por_rodada = 0 then null else s.escalados[1] end)];
+    v_leitura := greatest(v_leitura, 10);
+  elsif v_modo = 'duelo' then
+    v_escalados := array(select j.user_id from jogadores j where j.sala_id = p_sala
+                         order by (j.user_id = any (s.escalados)), random() limit 2);
+    v_leitura := greatest(v_leitura, 10);
+  else
+    v_escalados := '{}';
+  end if;
 
   -- O narrador lê a pergunta durante a "leitura"; as opções e o cronômetro
   -- (e o bônus de rapidez) só começam em pergunta_inicio.
@@ -461,7 +631,14 @@ begin
                    (select array_length(p.opcoes, 1) from perguntas p where p.id = s.perguntas_ids[p_indice + 1]), 4) - 1) g
                  order by random()),
          pergunta_inicio = now() + make_interval(secs => v_leitura),
-         pergunta_fim = now() + make_interval(secs => v_leitura + v_tempo)
+         pergunta_fim = now() + make_interval(secs => v_leitura + v_tempo),
+         escolhe_alvo = null, alvo_ate = null, prontos = '{}', escalados = v_escalados,
+         batata = case
+           when coalesce(s.modos[s.rodada + 1], '') <> 'batata' then null
+           when p_indice % s.por_rodada = 0 or s.batata is null
+                or not exists (select 1 from jogadores j where j.sala_id = p_sala and j.user_id = s.batata)
+             then (select j.user_id from jogadores j where j.sala_id = p_sala order by random() limit 1)
+           else s.batata end
    where id = p_sala;
 end $$;
 
@@ -483,8 +660,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   v_por      int := 5;   -- perguntas por rodada
   v_rodadas  int;
-  v_especiais text[];
-  v_modos    text[] := array['classica'];
+  v_modos    text[];
   v_codigo   text;
   v_id       uuid;
   i          int;
@@ -495,13 +671,10 @@ begin
   v_rodadas := case p_meta when 1000 then 3 when 2000 then 5 when 3000 then 7 end;
   if v_rodadas is null then raise exception 'Meta inválida: escolha 1000, 2000 ou 3000 pontos'; end if;
 
-  -- 1ª rodada clássica, última em dobro, as do meio com modos especiais sorteados
-  v_especiais := array(select m from unnest(array['roubo', 'vidas', 'simnao', 'relampago', 'tudo_ou_nada']) m
-                       order by random());
-  for i in 2 .. v_rodadas - 1 loop
-    v_modos := v_modos || v_especiais[((i - 2) % 5) + 1];
-  end loop;
-  v_modos := v_modos || 'dobro'::text;
+  -- Cada partida sorteia os modos das rodadas (sem repetir)
+  v_modos := array(select m from unnest(array['classica', 'roubo', 'vidas', 'simnao', 'relampago',
+                                              'tudo_ou_nada', 'batata', 'aposta', 'duelo', 'dobro']) m
+                   order by random() limit v_rodadas);
 
   -- Os temas são votados no início de cada rodada; aqui só confere se há perguntas.
   if (select count(*) from perguntas p where p.tipo = 'simnao')
@@ -554,8 +727,11 @@ begin
 end $$;
 
 -- Avança o jogo: lobby → abertura da rodada → perguntas → próxima rodada → ... → fim.
--- Só o host pode; se ele sumir, qualquer jogador destrava 15 s depois.
-create or replace function proxima_pergunta(p_sala uuid)
+-- No lobby só o host começa. Depois disso o jogo anda sozinho: todos os jogadores
+-- chamam esta função quando o prazo acaba (tema: 20 s; resposta revelada: 10 s).
+-- p_estado/p_indice dizem de qual momento a chamada veio; se o jogo já passou dele,
+-- a chamada não faz nada (assim várias chamadas juntas avançam uma vez só).
+create or replace function proxima_pergunta(p_sala uuid, p_estado text default null, p_indice int default null)
 returns void
 language plpgsql security definer set search_path = public as $$
 declare s salas;
@@ -564,35 +740,83 @@ begin
   if not found then raise exception 'Sala não encontrada'; end if;
   if not eh_jogador(p_sala) then raise exception 'Você não está nesta sala'; end if;
   if s.estado = 'fim' then return; end if;
+  if p_estado is not null and (s.estado <> p_estado or s.indice <> coalesce(p_indice, s.indice)) then
+    return;  -- outro jogador já avançou
+  end if;
 
   if s.estado = 'pergunta' and now() < s.pergunta_fim then
     raise exception 'Aguarde o tempo da pergunta acabar';
   end if;
+  if s.estado = 'pergunta' and s.escolhe_alvo is not null and s.resolvida < s.indice and now() < s.alvo_ate then
+    raise exception 'Espere a vítima ser escolhida';
+  end if;
 
-  if s.host_id <> auth.uid()
-     and (s.estado = 'lobby' or now() < s.pergunta_fim + interval '15 seconds') then
-    raise exception 'Só o host pode avançar agora';
+  if s.estado = 'lobby' and s.host_id <> auth.uid() then
+    raise exception 'Só o host pode começar';
+  end if;
+  if s.estado = 'pergunta' then
+    perform resolver_pergunta(p_sala);
+    select * into s from salas where id = p_sala;
+    if s.resolvida < s.indice then raise exception 'Aguarde a resposta ser revelada'; end if;
+    -- 10 s para todo mundo ver a resposta (meio segundo de folga para o relógio de cada um),
+    -- a não ser que todos já tenham apertado "Próxima"
+    if now() < s.revelada_em + interval '9.5 seconds'
+       and exists (select 1 from jogadores j where j.sala_id = p_sala and j.user_id <> all (s.prontos)) then
+      raise exception 'Aguarde a próxima pergunta';
+    end if;
   end if;
 
   if s.estado = 'lobby' then
     perform abrir_rodada(p_sala, 0);
   elsif s.estado = 'rodada' then
-    -- quem foi sorteado tem 15 s para escolher; depois disso o tema é sorteado
-    if now() < s.pergunta_fim + interval '15 seconds' then
+    -- roleta (~4 s) + 16 s para quem foi sorteado escolher; depois o tema é sorteado
+    if now() < s.pergunta_fim + interval '19.5 seconds' then
       raise exception 'Espere o tema ser escolhido';
     end if;
     perform escolher_tema(p_sala, null);
     perform iniciar_pergunta(p_sala, s.indice + 1);
-  else -- pergunta
-    perform resolver_pergunta(p_sala);
+  else -- pergunta (já resolvida acima)
     if s.indice + 1 >= array_length(s.modos, 1) * s.por_rodada
        or exists (select 1 from jogadores j where j.sala_id = p_sala and j.pontos >= s.meta_pontos) then
       update salas set estado = 'fim' where id = p_sala;
+    elsif coalesce(s.modos[s.rodada + 1], '') = 'vidas'
+          and (s.indice + 1) % s.por_rodada <> 0
+          and (select count(*) from jogadores j where j.sala_id = p_sala) >= 2
+          and (select count(*) from jogadores j where j.sala_id = p_sala and j.vidas > 0) <= 1 then
+      -- Sobrevivência decidida: pula as perguntas que sobraram da rodada
+      update salas set indice = (s.rodada + 1) * s.por_rodada - 1,
+                       resolvida = (s.rodada + 1) * s.por_rodada - 1
+       where id = p_sala;
+      if s.rodada + 1 >= array_length(s.modos, 1) then
+        update salas set estado = 'fim' where id = p_sala;
+      else
+        perform abrir_rodada(p_sala, s.rodada + 1);
+      end if;
     elsif (s.indice + 1) % s.por_rodada = 0 then
       perform abrir_rodada(p_sala, s.rodada + 1);
     else
       perform iniciar_pergunta(p_sala, s.indice + 1);
     end if;
+  end if;
+end $$;
+
+-- "Próxima": marca que o jogador já viu a resposta. Quando todos marcam, avança na hora.
+create or replace function confirmar_proxima(p_sala uuid, p_indice int)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare s salas;
+begin
+  select * into s from salas where id = p_sala for update;
+  if not found or not eh_jogador(p_sala) then raise exception 'Você não está nesta sala'; end if;
+  if s.estado <> 'pergunta' or s.indice <> p_indice or s.resolvida < s.indice then return; end if;
+
+  if auth.uid() <> all (s.prontos) then
+    s.prontos := s.prontos || auth.uid();
+    update salas set prontos = s.prontos where id = p_sala;
+  end if;
+
+  if not exists (select 1 from jogadores j where j.sala_id = p_sala and j.user_id <> all (s.prontos)) then
+    perform proxima_pergunta(p_sala, 'pergunta', p_indice);
   end if;
 end $$;
 
@@ -604,7 +828,8 @@ returns table (indice int, total int, rodada int, total_rodadas int, modo text, 
                texto text, opcoes text[], tempo_segundos int,
                inicio timestamptz, fim timestamptz, agora timestamptz,
                resposta_correta int, minha_opcao int, meus_pontos int,
-               eventos text[], fim_de_jogo boolean)
+               eventos text[], fim_de_jogo boolean,
+               escolhe_alvo uuid, alvo_ate timestamptz, revelada_em timestamptz)
 language plpgsql security definer set search_path = public as $$
 #variable_conflict use_column
 begin
@@ -637,7 +862,10 @@ begin
          else '{}'::text[] end,
          (s.resolvida >= s.indice
           and (s.indice + 1 >= array_length(s.modos, 1) * s.por_rodada
-               or exists (select 1 from jogadores j where j.sala_id = s.id and j.pontos >= s.meta_pontos)))
+               or exists (select 1 from jogadores j where j.sala_id = s.id and j.pontos >= s.meta_pontos))),
+         s.escolhe_alvo,
+         s.alvo_ate,
+         case when s.resolvida >= s.indice then s.revelada_em end
   from salas s
   join perguntas p on p.id = s.perguntas_ids[s.indice + 1]
   left join respostas a on a.sala_id = s.id and a.indice = s.indice and a.user_id = auth.uid()
@@ -645,7 +873,7 @@ begin
 end $$;
 
 -- Responde a pergunta atual (os pontos são calculados quando ela termina).
--- p_alvo: no roubo e na sobrevivência, de quem roubar / tirar a vida se acertar.
+-- p_alvo: não é mais usado (a vítima é escolhida depois, por quem acertar primeiro).
 create or replace function responder(p_sala uuid, p_opcao int, p_alvo uuid default null)
 returns void
 language plpgsql security definer set search_path = public as $$
@@ -659,7 +887,8 @@ begin
   select * into s from salas where id = p_sala for update;
   if not found or s.estado <> 'pergunta' then raise exception 'Nenhuma pergunta ativa'; end if;
   if not eh_jogador(p_sala) then raise exception 'Você não está nesta sala'; end if;
-  if s.resolvida >= s.indice or now() > s.pergunta_fim + interval '1 second' then
+  if s.resolvida >= s.indice or now() > s.pergunta_fim + interval '1 second'
+     or s.escolhe_alvo is not null then   -- roubo / sobrevivência: alguém já acertou primeiro
     raise exception 'Tempo esgotado';
   end if;
   if now() < s.pergunta_inicio then
@@ -672,6 +901,13 @@ begin
     raise exception 'Você foi eliminado nesta rodada';
   end if;
 
+  if v_modo = 'batata' and s.batata is distinct from auth.uid() then
+    raise exception 'Só quem está com a bomba responde';
+  end if;
+  if v_modo in ('aposta', 'duelo') and auth.uid() <> all (s.escalados) then
+    raise exception 'Nesta pergunta você só aposta';
+  end if;
+
   select * into p from perguntas where id = s.perguntas_ids[s.indice + 1];
   if p_opcao < 0 or p_opcao >= array_length(p.opcoes, 1) then raise exception 'Opção inválida'; end if;
   p_opcao := s.ordem[p_opcao + 1];   -- a tela mostra as opções embaralhadas
@@ -681,13 +917,8 @@ begin
     raise exception 'Você já respondeu';
   end if;
 
-  if p_alvo is not null and (p_alvo = auth.uid() or not exists (
-       select 1 from jogadores j where j.sala_id = p_sala and j.user_id = p_alvo)) then
-    raise exception 'Escolha um adversário desta sala';
-  end if;
-
-  insert into respostas (sala_id, user_id, indice, opcao, alvo)
-  values (p_sala, auth.uid(), s.indice, p_opcao, case when v_modo in ('roubo', 'vidas') then p_alvo end);
+  insert into respostas (sala_id, user_id, indice, opcao)
+  values (p_sala, auth.uid(), s.indice, p_opcao);
   update jogadores set ultima_resposta = s.indice where sala_id = p_sala and user_id = auth.uid();
 
   -- Relâmpago: a primeira resposta certa encerra a pergunta na hora.
@@ -697,15 +928,61 @@ begin
     return;
   end if;
 
+  -- Roubo / Sobrevivência: a primeira resposta certa encerra a pergunta e
+  -- quem acertou tem 10 s para escolher a vítima (se houver alguém para atacar).
+  if v_modo in ('roubo', 'vidas') and p_opcao = p.resposta_correta then
+    if exists (select 1 from jogadores j
+               where j.sala_id = p_sala and j.user_id <> auth.uid()
+                 and (case when v_modo = 'roubo' then j.pontos > 0 else j.vidas > 0 end)) then
+      update salas set pergunta_fim = least(pergunta_fim, now()),
+                       escolhe_alvo = auth.uid(),
+                       alvo_ate = now() + interval '10 seconds'
+       where id = p_sala;
+    else
+      update salas set pergunta_fim = least(pergunta_fim, now()) where id = p_sala;
+      perform resolver_pergunta(p_sala);
+    end if;
+    return;
+  end if;
+
   -- Todos que podiam responder já responderam? Encerra e calcula agora.
   select count(*) into v_aptos from jogadores j
-   where j.sala_id = p_sala and (v_modo <> 'vidas' or j.vidas > 0);
+   where j.sala_id = p_sala and (v_modo <> 'vidas' or j.vidas > 0)
+     and (v_modo <> 'batata' or j.user_id = s.batata)
+     and (v_modo not in ('aposta', 'duelo') or j.user_id = any (s.escalados));
   select count(*) into v_respostas from respostas r
    where r.sala_id = p_sala and r.indice = s.indice;
   if v_respostas >= v_aptos then
     update salas set pergunta_fim = least(pergunta_fim, now()) where id = p_sala;
     perform resolver_pergunta(p_sala);
   end if;
+end $$;
+
+-- Roubo / Sobrevivência: quem acertou primeiro escolhe a vítima; a pergunta é resolvida na hora.
+create or replace function escolher_alvo(p_sala uuid, p_alvo uuid)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare s salas; v_modo text;
+begin
+  select * into s from salas where id = p_sala for update;
+  if not found or s.estado <> 'pergunta' or s.resolvida >= s.indice then
+    raise exception 'Esta pergunta já terminou';
+  end if;
+  if s.escolhe_alvo is distinct from auth.uid() then raise exception 'Não é a sua vez de escolher'; end if;
+  if now() > s.alvo_ate + interval '1 second' then raise exception 'O tempo para escolher acabou'; end if;
+
+  v_modo := coalesce(s.modos[s.rodada + 1], 'classica');
+  if p_alvo is null or p_alvo = auth.uid() or not exists (
+       select 1 from jogadores j
+       where j.sala_id = p_sala and j.user_id = p_alvo
+         and (case when v_modo = 'roubo' then j.pontos > 0 else j.vidas > 0 end)) then
+    raise exception 'Escolha um adversário válido';
+  end if;
+
+  update respostas set alvo = p_alvo
+   where sala_id = p_sala and indice = s.indice and user_id = auth.uid();
+  update salas set alvo_ate = now() where id = p_sala;
+  perform resolver_pergunta(p_sala);
 end $$;
 
 -- Quem foi sorteado escolhe o tema; a rodada começa na hora.
@@ -725,7 +1002,9 @@ end $$;
 
 -- Placar (os pontos só mudam quando cada pergunta termina).
 create or replace function placar(p_sala uuid)
-returns table (user_id uuid, nome text, pontos int, respondeu boolean, vidas int, eliminado boolean, avatar text)
+returns table (user_id uuid, nome text, pontos int, respondeu boolean, vidas int, eliminado boolean, avatar text,
+               tempo_ms int, acertou boolean, batata boolean, pronto boolean,
+               escalado boolean, palpite text, valor_aposta int)
 language plpgsql security definer set search_path = public as $$
 #variable_conflict use_column
 begin
@@ -738,9 +1017,23 @@ begin
          (s.estado = 'pergunta' and j.ultima_resposta = s.indice),
          j.vidas,
          (s.estado in ('rodada', 'pergunta') and coalesce(s.modos[s.rodada + 1], '') = 'vidas' and j.vidas <= 0),
-         j.avatar
+         j.avatar,
+         -- quanto tempo levou para responder a pergunta atual (desde que as opções apareceram)
+         case when s.estado = 'pergunta' and r.opcao is not null then
+           greatest(0, round(extract(epoch from (r.criada_em - s.pergunta_inicio)) * 1000))::int end,
+         -- se acertou: só depois que a resposta é revelada
+         case when s.estado = 'pergunta' and s.resolvida >= s.indice then
+           coalesce(r.opcao = p.resposta_correta, false) end,
+         (s.estado = 'pergunta' and s.batata = j.user_id),
+         (s.estado = 'pergunta' and j.user_id = any (s.prontos)),
+         (s.estado = 'pergunta' and j.user_id = any (s.escalados)),
+         case when j.user_id = auth.uid() or now() >= s.pergunta_inicio then b.palpite end,
+         case when j.user_id = auth.uid() or now() >= s.pergunta_inicio then b.valor end
   from jogadores j
   join salas s on s.id = j.sala_id
+  left join respostas r on r.sala_id = s.id and r.user_id = j.user_id and r.indice = s.indice
+  left join perguntas p on p.id = s.perguntas_ids[s.indice + 1]
+  left join apostas b on b.sala_id = s.id and b.indice = s.indice and b.user_id = j.user_id and s.estado = 'pergunta'
   where j.sala_id = p_sala and eh_jogador(p_sala)
   order by j.pontos desc, j.entrou_em;
 end $$;
@@ -751,17 +1044,18 @@ end $$;
 revoke execute on function gerar_codigo(), eh_jogador(uuid), validar_nome(text),
   tempo_da_pergunta(text, int), aplicar_pontos(uuid, int, uuid, int, text),
   resolver_pergunta(uuid), abrir_rodada(uuid, int), iniciar_pergunta(uuid, int),
-  tempo_leitura(text), escolher_tema(uuid, text), validar_avatar(text)
+  tempo_leitura(text), escolher_tema(uuid, text), validar_avatar(text), vidas_da_rodada(uuid),
+  proximo_da_batata(uuid, uuid)
   from public, anon, authenticated;
 
 revoke execute on function listar_categorias(), criar_sala(int, text, text), entrar_sala(text, text, text),
-  proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
-  definir_tema(uuid, text)
+  proxima_pergunta(uuid, text, int), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
+  definir_tema(uuid, text), escolher_alvo(uuid, uuid), confirmar_proxima(uuid, int), apostar(uuid, text, int)
   from public, anon;
 
 grant execute on function listar_categorias(), criar_sala(int, text, text), entrar_sala(text, text, text),
-  proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
-  definir_tema(uuid, text)
+  proxima_pergunta(uuid, text, int), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
+  definir_tema(uuid, text), escolher_alvo(uuid, uuid), confirmar_proxima(uuid, int), apostar(uuid, text, int)
   to authenticated;
 
 -- ---------------------------------------------------------------------

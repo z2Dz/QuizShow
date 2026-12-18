@@ -6,8 +6,8 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 
 1. Crie um projeto no [Supabase](https://supabase.com) (o plano grátis serve).
 2. Em **Authentication → Sign In / Providers**, ative **Anonymous sign-ins**.
-3. No **SQL Editor**, rode `supabase/schema.sql`, depois `supabase/seed.sql`, `supabase/seed_extra.sql` e `supabase/seed_temas.sql`
-   (os dois seeds só uma vez; o schema pode ser rodado de novo sempre que mudar).
+3. No **SQL Editor**, rode `supabase/schema.sql`, depois `supabase/seed.sql`, `supabase/seed_extra.sql`, `supabase/seed_temas.sql` e `supabase/seed_mais_100.sql`
+   (`seed.sql` e `seed_extra.sql` só uma vez; os outros e o schema podem ser rodados de novo sem duplicar).
 4. Em **Project Settings → API**, copie a **Project URL** e a chave **anon public** para
    `wwwroot/appsettings.json`. Nunca coloque a chave `service_role` no app.
 5. Rode o app:
@@ -20,21 +20,25 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 
 - O host escolhe a **meta**: 1000 pts (3 rodadas), 2000 (5) ou 3000 (7). Cada rodada tem 5 perguntas.
 - Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, vence quem tiver mais pontos.
-- Cada rodada tem um **modo**. A primeira é sempre Clássica, a última é sempre Pontos em dobro,
-  e as do meio são sorteadas.
+- Cada rodada tem um **modo**, sorteado a cada partida (sem repetir). Na tela inicial, tocar
+  no nome de um modo abre as regras dele.
 - O **tema** de cada rodada é escolhido por um jogador sorteado (em rodízio: ninguém repete até
-  todos terem escolhido), entre 3 opções. Se ele não escolher em 15 s, o tema é sorteado.
+  todos terem escolhido), entre 4 opções. Uma roleta com as fotos dos jogadores mostra quem
+  foi sorteado; se ele não escolher em 20 s, o tema é sorteado.
 - A **ordem das opções** é embaralhada a cada pergunta.
 
 | Modo | Regra |
 |---|---|
 | 🎯 Clássica | 100 por acerto + até 50 de bônus por rapidez |
 | 💰 Pontos em dobro | tudo vale o dobro |
-| 🦝 Roubo | cada um escolhe um alvo; quem acerta rouba 100 dele (sem escolha: do adversário com mais pontos) |
-| ❤️ Sobrevivência | 3 vidas; cada um escolhe um alvo e, se acertar, tira uma vida dele (sem escolha: do adversário vivo com mais pontos); quem perde todas é eliminado da rodada e perde 100; quem sobrevive ganha +100 |
+| 🦝 Roubo | quem acerta primeiro encerra a pergunta e tem 10 s para escolher de quem roubar 100 pontos (sem escolha: de quem tem mais pontos) |
+| ❤️ Sobrevivência | quem acerta primeiro encerra a pergunta e tem 10 s para escolher quem perde uma vida; sem vidas, está fora da rodada; o último sobrevivente ganha 300 e a rodada acaba na hora. Vidas por jogador: 3 com 2 jogadores, 2 com 3, 1 com 4 ou mais (para dar tempo de sobrar um só) |
 | 👍 Sim ou Não | perguntas de sim/não, 10 segundos |
 | ⚡ Relâmpago | só quem acertar primeiro pontua (200); a primeira resposta certa encerra a pergunta na hora |
 | 💣 Tudo ou nada | acerto vale 150 + bônus; errar ou não responder tira 100 |
+| 🎲 Aposta | a cada pergunta um jogador da vez responde sozinho (150 + bônus); os outros têm 10 s para apostar 100 a 250 se ele vai acertar ou errar: acertou o palpite, ganha o valor; errou, perde |
+| ⚔️ Duelo | dois jogadores sorteados se enfrentam; o mais rápido a acertar leva 200; os outros têm 10 s para apostar no vencedor (se ninguém acertar, as apostas voltam) |
+| 🧨 Batata quente | uma bomba fica com um jogador e só ele responde; acertou, ganha 100 + bônus e passa a bomba para o próximo da roda; errou, ela continua com ele. Na última pergunta da rodada a bomba explode com quem estiver segurando (-200) |
 
 Ninguém fica com pontos negativos. As regras ficam em `resolver_pergunta`, no `schema.sql`.
 
@@ -49,8 +53,14 @@ Ninguém fica com pontos negativos. As regras ficam em `resolver_pergunta`, no `
 - **Pontuação:** calculada só quando cada pergunta termina, na ordem em que as respostas
   chegaram (assim os roubos e as vidas seguem quem respondeu primeiro). Até lá, o placar não
   denuncia quem acertou.
-- **Host:** só quem criou a sala avança. Se o host sumir, qualquer jogador pode avançar
-  15 s depois do fim da pergunta.
+- **Host:** só quem criou a sala começa o show. Depois disso o jogo anda sozinho: a resposta
+  fica na tela por 10 s e passa para a próxima pergunta (qualquer jogador conectado pede; o
+  servidor confere o prazo e avança uma vez só). Se todos apertarem **Próxima** (ou Enter),
+  passa na hora.
+- **Tempo de resposta:** o placar mostra quanto cada um levou para responder; depois da revelação
+  fica verde (acertou), vermelho (errou) ou dourado (acertou mais rápido).
+- **Narrador na revelação:** não lê a resposta; faz um comentário sobre quem acertou
+  (ninguém, todo mundo, só um, quem foi mais rápido, quem acertou no último segundo…).
 
 ## Som, narrador e efeitos
 
@@ -59,6 +69,10 @@ Ninguém fica com pontos negativos. As regras ficam em `resolver_pergunta`, no `
 - **Avatares:** clique na bolinha ao lado do apelido para escolher uma imagem (ou só a inicial).
   Na 1ª visita um avatar é sorteado. As imagens ficam em `wwwroot/img/avatares/`; para adicionar outra,
   coloque o `.webp` lá e inclua o nome em `Avatares.Todos` (`Models/Modelos.cs`).
+- **Fundo:** estádio (`wwwroot/img/estadio.webp`, e uma versão menor para celular) com zoom lento,
+  refletores pulsando, flashes na torcida e confete caindo. Quem pede "menos movimento" no sistema vê o fundo parado.
+- **Teclado:** responda com as setas, com W A S D ou com 1 a 4.
+- **Volume do narrador:** no painel 🎙️, separado dos efeitos sonoros (botão 🔊).
 - **Apresentador:** um pinguim 2D original (SVG em `Components/Narrador.razor`, poses em `app.css`).
   O bico acompanha o volume real da voz IA (ou simula a fala com a voz do navegador) e ele reage ao jogo:
   apresenta a pergunta, pensa, fica nervoso nos últimos 5 s, comemora, se assusta e aplaude no fim.

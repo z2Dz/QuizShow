@@ -36,7 +36,9 @@
         ["#ff4f8b", "#3fa9ff", "#ffb020", "#2ee59d", "#b26bff", "#ff7a45", "#00c2d1", "#f05bff"];
 
     // A mesma pessoa tem sempre a mesma cor, em todos os aparelhos
-    string Cor => cores[Id.ToByteArray().Aggregate(0, (a, b) => a + b) % cores.Length];
+    string Cor => CorDe(Id);
+
+    public static string CorDe(Guid id) => cores[id.ToByteArray().Aggregate(0, (a, b) => a + b) % cores.Length];
 
     string Inicial
     {

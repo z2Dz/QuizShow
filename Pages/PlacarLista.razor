@@ -3,16 +3,14 @@
     {
         var delta = Antes is not null && Antes.TryGetValue(j.UserId, out var antes) ? j.Pontos - antes : 0;
         <li data-flip="@j.UserId" class="@(j.UserId == MeuId ? "eu" : "") @(pos == 0 && j.Pontos > 0 ? "lider" : "") @(j.Eliminado ? "eliminado" : "")">
-            <span class="pos">@(pos == 0 && j.Pontos > 0 ? "👑" : $"{pos + 1}")</span>
+            <span class="pos">@if (pos == 0 && j.Pontos > 0) { <Icone Nome="coroa" Classe="coroa-lider" Rotulo="1º" /> } else { @(pos + 1) }</span>
             <Avatar Id="j.UserId" Nome="@j.Nome" Tamanho="36" />
             <span class="info">
                 <span class="nome">
                     @j.Nome
                     @if (MostrarVidas)
                     {
-                        <span class="vidas" title="@j.Vidas vidas">
-                            @(j.Eliminado ? "💀" : string.Concat(Enumerable.Repeat("❤️", Math.Max(0, j.Vidas))))
-                        </span>
+                        <Vidas Quantidade="j.Vidas" Eliminado="j.Eliminado" />
                     }
                 </span>
                 @if (Meta > 0)

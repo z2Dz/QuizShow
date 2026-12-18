@@ -1,0 +1,15 @@
+@* Ícone do conjunto do QuizShow (Components/Icones.cs). Herda a cor do texto. *@
+<svg class="ic ic-@Nome @(Cheio ? "cheio" : "") @Classe" viewBox="0 0 24 24"
+     fill="@(Cheio ? "currentColor" : "none")" stroke="currentColor" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round"
+     role="@(Rotulo is null ? null : "img")" aria-label="@Rotulo" aria-hidden="@(Rotulo is null ? "true" : null)"
+     focusable="false">@((MarkupString)Icones.Corpo(Nome))</svg>
+
+@code {
+    [Parameter, EditorRequired] public string Nome { get; set; } = "";
+    /// <summary>Preenche a forma (ex.: corações das vidas).</summary>
+    [Parameter] public bool Cheio { get; set; }
+    [Parameter] public string? Classe { get; set; }
+    /// <summary>Texto para leitores de tela; sem ele o ícone é só decorativo.</summary>
+    [Parameter] public string? Rotulo { get; set; }
+}

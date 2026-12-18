@@ -71,6 +71,13 @@ public sealed class ShowService(IJSRuntime js)
         set => Chamar("show.definirVelocidade", value);
     }
 
+    /// <summary>Volume do narrador, de 0 a 1 (os efeitos sonoros não mudam).</summary>
+    public double VolumeNarrador
+    {
+        get { try { return JsSync.Invoke<double>("show.volumeNarrador"); } catch { return 1; } }
+        set => Chamar("show.definirVolumeNarrador", value);
+    }
+
     public void TestarVoz() => Chamar("show.testarVoz");
 
     /// <summary>Situação da voz IA (Piper rodando no navegador).</summary>
@@ -97,6 +104,18 @@ public sealed class ShowService(IJSRuntime js)
     public void Calar() => Chamar("show.calar");
     public void Confete(int quantidade = 140) => Chamar("show.confete", quantidade);
     public void Vibrar(int ms) => Chamar("show.vibrar", ms);
+
+    /// <summary>Roubo: animação do ímã puxando os pontos (ladrao, vitima: CenaJogador).</summary>
+    public void CenaRoubo(CenaJogador ladrao, CenaJogador vitima, int quantidade) =>
+        Chamar("show.cenaRoubo", new { ladrao, vitima, qtd = quantidade });
+
+    /// <summary>Batata quente: a bomba voa de um jogador para o outro (para = null: ficou) e pode explodir.</summary>
+    public void CenaBatata(CenaJogador de, CenaJogador? para, CenaJogador? explodiu, int perda) =>
+        Chamar("show.cenaBatata", new { de, para, explodiu, perda });
+
+    /// <summary>Sobrevivência: animação do ataque (e do fantasma, se o alvo foi eliminado).</summary>
+    public void CenaEliminacao(CenaJogador atacante, CenaJogador vitima, bool eliminado) =>
+        Chamar("show.cenaEliminacao", new { atacante, vitima, eliminado });
     public void AnimarPlacar() => Chamar("show.flip", ".placar, .placar-lateral");
     public void AvisarSeSomBloqueado() => Chamar("show.avisarSeBloqueado");
 
@@ -120,6 +139,13 @@ public sealed class ShowService(IJSRuntime js)
         catch { /* efeito é enfeite: nunca pode derrubar o jogo */ }
     }
 }
+
+/// <summary>Jogador numa cena animada: nome, foto (ou inicial e cor).</summary>
+public sealed record CenaJogador(
+    [property: System.Text.Json.Serialization.JsonPropertyName("nome")] string Nome,
+    [property: System.Text.Json.Serialization.JsonPropertyName("img")] string? Img,
+    [property: System.Text.Json.Serialization.JsonPropertyName("inicial")] string Inicial,
+    [property: System.Text.Json.Serialization.JsonPropertyName("cor")] string Cor);
 
 public sealed record VozNarrador(
     [property: System.Text.Json.Serialization.JsonPropertyName("nome")] string Nome,

@@ -26,15 +26,31 @@ else
             </div>
             <Narrador Expressao="acenando" Tamanho="130" />
         </div>
-        <div class="vitrine" aria-label="Modos de rodada">
-            <span>🦝 Roubo</span><span>❤️ Sobrevivência</span><span>⚡ Relâmpago</span><span>💣 Tudo ou nada</span><span>👍 Sim ou Não</span><span>💰 Dobro</span>
+        <div class="vitrine" aria-label="Modos de rodada (toque para ver as regras)">
+            @foreach (var id in ModosRodada.Ordem)
+            {
+                var m = ModosRodada.Obter(id);
+                <button type="button" class="modo-@id" @onclick="() => modoAberto = m" aria-haspopup="dialog"><Icone Nome="@m.Icone" /> @m.Nome</button>
+            }
         </div>
+        @if (modoAberto is { } aberto)
+        {
+            <div class="janela-fundo" @onclick="() => modoAberto = null" @onkeydown="@(e => { if (e.Key == "Escape") modoAberto = null; })">
+                <div class="janela-modo modo-@aberto.Id" role="dialog" aria-modal="true" aria-labelledby="titulo-modo" @onclick:stopPropagation="true">
+                    <span class="selo-janela"><Icone Nome="@aberto.Icone" /></span>
+                    <h2 id="titulo-modo">@aberto.Nome</h2>
+                    <p>@aberto.Regra</p>
+                    <p class="dica">Os modos das rodadas são sorteados em cada partida.</p>
+                    <button class="botao primario" @onclick="() => modoAberto = null" @ref="fecharModo">Entendi</button>
+                </div>
+            </div>
+        }
 
         <label class="rotulo" for="apelido">Seu apelido</label>
         <div class="apelido">
             <button class="trocar-avatar" title="Escolher avatar" aria-expanded="@escolhendoAvatar" @onclick="() => escolhendoAvatar = !escolhendoAvatar">
                 <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="@(avatar ?? "")" Tamanho="52" />
-                <span class="lapis" aria-hidden="true">✏️</span>
+                <span class="lapis" aria-hidden="true"><Icone Nome="lapis" /></span>
             </button>
             <input id="apelido" class="campo" maxlength="20" placeholder="Como vão te chamar no show?"
                    autocomplete="nickname" @bind="apelido" @bind:event="oninput" />
@@ -58,8 +74,8 @@ else
 
         <div class="segmentos @(criar ? "" : "direita")" role="tablist">
             <span class="indicador" aria-hidden="true"></span>
-            <button class="segmento @(criar ? "ativo" : "")" role="tab" aria-selected="@criar" @onclick="() => criar = true">✨ Criar sala</button>
-            <button class="segmento @(!criar ? "ativo" : "")" role="tab" aria-selected="@(!criar)" @onclick="() => criar = false">🎟️ Entrar com código</button>
+            <button class="segmento @(criar ? "ativo" : "")" role="tab" aria-selected="@criar" @onclick="() => criar = true"><Icone Nome="brilho" /> Criar sala</button>
+            <button class="segmento @(!criar ? "ativo" : "")" role="tab" aria-selected="@(!criar)" @onclick="() => criar = false"><Icone Nome="ingresso" /> Entrar com código</button>
         </div>
 
         @if (criar)
@@ -70,7 +86,7 @@ else
             }
             else if (categorias.Count == 0)
             {
-                <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/seed.sql</code>, <code>supabase/seed_extra.sql</code> e <code>supabase/seed_temas.sql</code> no Supabase.</p>
+                <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/seed.sql</code>, <code>supabase/seed_extra.sql</code>, <code>supabase/seed_temas.sql</code> e <code>supabase/seed_mais_100.sql</code> no Supabase.</p>
             }
             else
             {
@@ -79,7 +95,7 @@ else
                     @foreach (var m in Metas.Opcoes)
                     {
                         <button class="meta @(m.Pontos == meta ? "ativa" : "")" @onclick="() => meta = m.Pontos" aria-pressed="@(m.Pontos == meta)">
-                            <span class="icone">@(m.Rodadas switch { 3 => "⚡", 5 => "🔥", _ => "🏆" })</span>
+                            <span class="icone"><Icone Nome="@(m.Rodadas switch { 3 => "raio", 5 => "fogo", _ => "trofeu" })" /></span>
                             <strong>@m.Pontos pts</strong>
                             <small>@m.Rodadas rodadas · partida @m.Duracao</small>
                         </button>
@@ -87,7 +103,7 @@ else
                 </div>
                 <p class="dica" style="margin-top:.9rem">Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, ganha quem tiver mais pontos.</p>
                 <button class="botao" disabled="@(ocupado || !ApelidoOk)" @onclick="Criar">
-                    @(ocupado ? "Abrindo as cortinas…" : "🎬 Criar sala")
+                    @if (ocupado) { <text>Abrindo as cortinas…</text> } else { <Icone Nome="claquete" /> <text>Criar sala</text> }
                 </button>
             }
         }
@@ -97,7 +113,7 @@ else
             <input id="codigo" class="campo codigo" maxlength="5" placeholder="•••••" autocomplete="off"
                    @bind="codigo" @bind:event="oninput" @onkeyup="EnterParaEntrar" />
             <button class="botao" disabled="@(ocupado || !ApelidoOk || codigo.Trim().Length != 5)" @onclick="Entrar">
-                @(ocupado ? "Entrando…" : "🎟️ Entrar no show")
+                @if (ocupado) { <text>Entrando…</text> } else { <Icone Nome="ingresso" /> <text>Entrar no show</text> }
             </button>
         }
 
@@ -118,6 +134,20 @@ else
     string apelido = "";
     string? avatar;
     bool escolhendoAvatar;
+    ModoRodada? modoAberto;
+    ElementReference fecharModo;
+    ModoRodada? modoFocado;
+
+    protected override async Task OnAfterRenderAsync(bool primeira)
+    {
+        // a janela de regras abre com o foco no "Entendi" (Enter/Esc fecham)
+        if (modoAberto is not null && modoFocado != modoAberto)
+        {
+            modoFocado = modoAberto;
+            try { await fecharModo.FocusAsync(); } catch { }
+        }
+        else if (modoAberto is null) modoFocado = null;
+    }
     string codigo = "";
     int meta = 2000;
     List<Categoria>? categorias;
