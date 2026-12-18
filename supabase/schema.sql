@@ -12,8 +12,12 @@
 -- Como o jogo funciona
 --   * Na criação da sala o host escolhe a meta (1000, 2000 ou 3000 pontos),
 --     que define o número de rodadas (3, 5 ou 7), com 5 perguntas cada.
---   * Cada rodada tem um tema (categoria) e um modo: a 1ª é sempre "classica",
---     a última é sempre "dobro" e as do meio são modos especiais sorteados.
+--   * Cada rodada tem um modo: a 1ª é sempre "classica", a última é sempre
+--     "dobro" e as do meio são modos especiais sorteados.
+--   * Na abertura de cada rodada os jogadores votam no tema entre 3 opções;
+--     o mais votado vence (empate: sorteio). As perguntas são sorteadas aí.
+--   * No roubo e na sobrevivência cada jogador escolhe o alvo (de quem roubar /
+--     de quem tirar a vida). Sem escolha, o alvo é o adversário com mais pontos.
 --   * Quem chegar à meta primeiro vence (o jogo acaba no fim da pergunta).
 --     Se as rodadas acabarem antes, vence quem tiver mais pontos.
 --   * Os pontos de cada pergunta só são calculados quando ela termina
@@ -36,7 +40,8 @@ begin
                         'responder', 'placar', 'listar_categorias',
                         'gerar_codigo', 'eh_jogador', 'validar_nome',
                         'aplicar_pontos', 'resolver_pergunta', 'tempo_da_pergunta',
-                        'abrir_rodada', 'iniciar_pergunta', 'tempo_leitura')
+                        'abrir_rodada', 'iniciar_pergunta', 'tempo_leitura',
+                        'escolher_tema', 'votar_tema')
   loop
     execute 'drop function ' || f.assinatura;
   end loop;
@@ -115,6 +120,9 @@ alter table jogadores add column if not exists pontos          int  not null def
 alter table jogadores add column if not exists vidas           int  not null default 3;
 alter table respostas add column if not exists criada_em       timestamptz not null default now();
 alter table respostas add column if not exists pontos          int  not null default 0;
+alter table salas     add column if not exists temas_opcoes    text[] not null default '{}';
+alter table jogadores add column if not exists voto_tema       text;
+alter table respostas add column if not exists alvo            uuid;
 alter table respostas alter column pontos set default 0;     -- coluna antiga, não usada mais
 alter table salas     alter column categoria drop not null;  -- coluna antiga, não usada mais
 alter table salas     alter column categoria set default '';
@@ -221,8 +229,10 @@ declare
   s salas;
   p perguntas;
   r record;
-  v record;
   v_modo text;
+  v_alvo uuid;
+  v_alvo_nome text;
+  v_alvo_vidas int;
   v_tempo int;
   v_bonus int;
   v_primeiro boolean := false;
@@ -246,7 +256,7 @@ begin
 
   -- Respostas em ordem de chegada
   for r in
-    select a.user_id, a.opcao, a.criada_em, j.nome
+    select a.user_id, a.opcao, a.alvo, a.criada_em, j.nome
     from respostas a
     join jogadores j on j.sala_id = a.sala_id and j.user_id = a.user_id
     where a.sala_id = p_sala and a.indice = s.indice
@@ -272,35 +282,39 @@ begin
           perform aplicar_pontos(p_sala, s.indice, r.user_id, 150 + v_bonus, null);
 
         when 'roubo' then
-          -- rouba 100 do adversário com mais pontos
-          select j.user_id, j.nome into v
+          -- rouba 100 do alvo escolhido (se ele ainda tiver pontos);
+          -- sem escolha, do adversário com mais pontos
+          v_alvo := null;
+          select j.user_id, j.nome into v_alvo, v_alvo_nome
           from jogadores j
           where j.sala_id = p_sala and j.user_id <> r.user_id and j.pontos > 0
-          order by j.pontos desc, random() limit 1;
-          if v.user_id is not null then
-            v_qtd := -aplicar_pontos(p_sala, s.indice, v.user_id, -100, null);
+          order by (j.user_id = r.alvo) desc, j.pontos desc, random() limit 1;
+          if v_alvo is not null then
+            v_qtd := -aplicar_pontos(p_sala, s.indice, v_alvo, -100, null);
             perform aplicar_pontos(p_sala, s.indice, r.user_id, v_qtd + v_bonus,
-              format('🦝 %s roubou %s pontos de %s', r.nome, v_qtd, v.nome));
+              format('🦝 %s roubou %s pontos de %s', r.nome, v_qtd, v_alvo_nome));
           else
             perform aplicar_pontos(p_sala, s.indice, r.user_id, 100 + v_bonus, null);
           end if;
 
         when 'vidas' then
           perform aplicar_pontos(p_sala, s.indice, r.user_id, 100 + v_bonus, null);
-          -- tira uma vida do adversário vivo com mais pontos
-          select j.user_id, j.nome, j.vidas into v
+          -- tira uma vida do alvo escolhido (se ele ainda estiver vivo);
+          -- sem escolha, do adversário vivo com mais pontos
+          v_alvo := null;
+          select j.user_id, j.nome, j.vidas into v_alvo, v_alvo_nome, v_alvo_vidas
           from jogadores j
           where j.sala_id = p_sala and j.user_id <> r.user_id and j.vidas > 0
-          order by j.pontos desc, random() limit 1;
-          if v.user_id is not null then
+          order by (j.user_id = r.alvo) desc, j.pontos desc, random() limit 1;
+          if v_alvo is not null then
             update jogadores j set vidas = j.vidas - 1
-             where j.sala_id = p_sala and j.user_id = v.user_id;
-            if v.vidas - 1 <= 0 then
-              perform aplicar_pontos(p_sala, s.indice, v.user_id, -100,
-                format('💀 %s tirou a última vida de %s, que foi eliminado e perdeu 100!', r.nome, v.nome));
+             where j.sala_id = p_sala and j.user_id = v_alvo;
+            if v_alvo_vidas - 1 <= 0 then
+              perform aplicar_pontos(p_sala, s.indice, v_alvo, -100,
+                format('💀 %s tirou a última vida de %s, que foi eliminado e perdeu 100!', r.nome, v_alvo_nome));
             else
-              perform aplicar_pontos(p_sala, s.indice, v.user_id, 0,
-                format('💔 %s tirou uma vida de %s', r.nome, v.nome));
+              perform aplicar_pontos(p_sala, s.indice, v_alvo, 0,
+                format('💔 %s tirou uma vida de %s', r.nome, v_alvo_nome));
             end if;
           end if;
 
@@ -329,7 +343,7 @@ begin
 
   -- Sobrevivência: no fim da rodada, quem ainda tem vida ganha 100
   if v_modo = 'vidas'
-     and ((s.indice + 1) % s.por_rodada = 0 or s.indice + 1 >= array_length(s.perguntas_ids, 1)) then
+     and (s.indice + 1) % s.por_rodada = 0 then
     for r in select j.user_id, j.nome from jogadores j where j.sala_id = p_sala and j.vidas > 0 loop
       perform aplicar_pontos(p_sala, s.indice, r.user_id, 100,
         format('🛡️ %s sobreviveu à rodada: +100', r.nome));
@@ -339,14 +353,68 @@ begin
   update salas set resolvida = s.indice where id = p_sala;
 end $$;
 
--- Mostra a tela de abertura da rodada (todo mundo volta a ter 3 vidas)
+-- Mostra a tela de abertura da rodada com até 3 temas para votar
+-- (todo mundo volta a ter 3 vidas e os votos zeram).
 create or replace function abrir_rodada(p_sala uuid, p_rodada int)
 returns void language plpgsql security definer set search_path = public as $$
+declare s salas; v_tipo text; v_opcoes text[];
 begin
+  select * into s from salas where id = p_sala;
+  v_tipo := case when s.modos[p_rodada + 1] = 'simnao' then 'simnao' else 'multipla' end;
+
+  -- temas com perguntas suficientes ainda não usadas; os que já saíram ficam por último
+  v_opcoes := array(
+    select x.categoria from (
+      select p.categoria from perguntas p
+      where p.tipo = v_tipo and p.id <> all (s.perguntas_ids)
+      group by p.categoria having count(*) >= s.por_rodada
+    ) x
+    order by (x.categoria = any (s.categorias)), random()
+    limit 3);
+  if coalesce(array_length(v_opcoes, 1), 0) = 0 then
+    v_opcoes := array['Variados'];
+  end if;
+
   update salas
-     set estado = 'rodada', rodada = p_rodada, pergunta_inicio = now(), pergunta_fim = now()
+     set estado = 'rodada', rodada = p_rodada, temas_opcoes = v_opcoes,
+         pergunta_inicio = now(), pergunta_fim = now()
    where id = p_sala;
-  update jogadores set vidas = 3 where sala_id = p_sala;
+  update jogadores set vidas = 3, voto_tema = null where sala_id = p_sala;
+end $$;
+
+-- Fecha a votação: o tema mais votado vence (empate ou ninguém votou: sorteio)
+-- e as perguntas da rodada são sorteadas desse tema.
+create or replace function escolher_tema(p_sala uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare s salas; v_tema text; v_tipo text; v_bloco bigint[];
+begin
+  select * into s from salas where id = p_sala;
+  v_tipo := case when s.modos[s.rodada + 1] = 'simnao' then 'simnao' else 'multipla' end;
+
+  select o into v_tema
+  from unnest(s.temas_opcoes) o
+  order by (select count(*) from jogadores j where j.sala_id = p_sala and j.voto_tema = o) desc, random()
+  limit 1;
+
+  v_bloco := array(select p.id from perguntas p
+                   where p.tipo = v_tipo and p.id <> all (s.perguntas_ids)
+                     and (v_tema is null or v_tema = 'Variados' or p.categoria = v_tema)
+                   order by random() limit s.por_rodada);
+  if coalesce(array_length(v_bloco, 1), 0) < s.por_rodada then
+    -- o tema não tem perguntas suficientes: mistura temas
+    v_tema := 'Variados';
+    v_bloco := array(select p.id from perguntas p
+                     where p.tipo = v_tipo and p.id <> all (s.perguntas_ids)
+                     order by random() limit s.por_rodada);
+  end if;
+  if coalesce(array_length(v_bloco, 1), 0) < s.por_rodada then
+    raise exception 'Acabaram as perguntas do tipo %. Cadastre mais perguntas.', v_tipo;
+  end if;
+
+  update salas
+     set perguntas_ids = s.perguntas_ids || v_bloco,
+         categorias = s.categorias[1:s.rodada] || coalesce(v_tema, 'Variados')
+   where id = p_sala;
 end $$;
 
 -- Começa a pergunta de número p_indice
@@ -383,7 +451,7 @@ language sql stable security definer set search_path = public as $$
   select p.categoria, count(*)::int from perguntas p group by p.categoria order by p.categoria;
 $$;
 
--- Cria a sala: a meta define as rodadas; cada rodada ganha um modo e um tema.
+-- Cria a sala: a meta define as rodadas; cada rodada ganha um modo.
 create or replace function criar_sala(p_meta int, p_nome text)
 returns text
 language plpgsql security definer set search_path = public as $$
@@ -392,11 +460,6 @@ declare
   v_rodadas  int;
   v_especiais text[];
   v_modos    text[] := array['classica'];
-  v_cats     text[] := '{}';
-  v_ids      bigint[] := '{}';
-  v_bloco    bigint[];
-  v_cat      text;
-  v_tipo     text;
   v_codigo   text;
   v_id       uuid;
   i          int;
@@ -415,39 +478,13 @@ begin
   end loop;
   v_modos := v_modos || 'dobro'::text;
 
-  -- Um tema por rodada, sem repetir perguntas
-  for i in 1 .. v_rodadas loop
-    v_tipo := case when v_modos[i] = 'simnao' then 'simnao' else 'multipla' end;
-
-    -- tema ainda não usado nesta sala
-    select p.categoria into v_cat
-    from perguntas p
-    where p.tipo = v_tipo and p.id <> all (v_ids) and p.categoria <> all (v_cats)
-    group by p.categoria having count(*) >= v_por
-    order by random() limit 1;
-
-    -- se não houver, repete um tema (diferente da rodada anterior)
-    if v_cat is null then
-      select p.categoria into v_cat
-      from perguntas p
-      where p.tipo = v_tipo and p.id <> all (v_ids) and p.categoria is distinct from v_cats[i - 1]
-      group by p.categoria having count(*) >= v_por
-      order by random() limit 1;
-    end if;
-
-    -- última saída: mistura temas
-    v_bloco := array(select p.id from perguntas p
-                     where p.tipo = v_tipo and p.id <> all (v_ids)
-                       and (v_cat is null or p.categoria = v_cat)
-                     order by random() limit v_por);
-    if coalesce(array_length(v_bloco, 1), 0) < v_por then
-      raise exception 'Não há perguntas suficientes para essa meta (faltam perguntas do tipo %). Cadastre mais ou escolha uma meta menor.', v_tipo;
-    end if;
-
-    v_ids  := v_ids || v_bloco;
-    v_cats := v_cats || coalesce(v_cat, 'Variados');
-    v_cat  := null;
-  end loop;
+  -- Os temas são votados no início de cada rodada; aqui só confere se há perguntas.
+  if (select count(*) from perguntas p where p.tipo = 'simnao')
+       < v_por * (select count(*) from unnest(v_modos) m where m = 'simnao')
+     or (select count(*) from perguntas p where p.tipo = 'multipla')
+       < v_por * (select count(*) from unnest(v_modos) m where m <> 'simnao') then
+    raise exception 'Não há perguntas suficientes para essa meta. Cadastre mais ou escolha uma meta menor.';
+  end if;
 
   loop
     v_codigo := gerar_codigo();
@@ -455,7 +492,7 @@ begin
   end loop;
 
   insert into salas (codigo, host_id, categoria, perguntas_ids, meta_pontos, por_rodada, modos, categorias)
-  values (v_codigo, auth.uid(), array_to_string(v_cats, ', '), v_ids, p_meta, v_por, v_modos, v_cats)
+  values (v_codigo, auth.uid(), '', '{}', p_meta, v_por, v_modos, '{}')
   returning id into v_id;
 
   insert into jogadores (sala_id, user_id, nome) values (v_id, auth.uid(), p_nome);
@@ -508,10 +545,11 @@ begin
   if s.estado = 'lobby' then
     perform abrir_rodada(p_sala, 0);
   elsif s.estado = 'rodada' then
+    perform escolher_tema(p_sala);
     perform iniciar_pergunta(p_sala, s.indice + 1);
   else -- pergunta
     perform resolver_pergunta(p_sala);
-    if s.indice + 1 >= array_length(s.perguntas_ids, 1)
+    if s.indice + 1 >= array_length(s.modos, 1) * s.por_rodada
        or exists (select 1 from jogadores j where j.sala_id = p_sala and j.pontos >= s.meta_pontos) then
       update salas set estado = 'fim' where id = p_sala;
     elsif (s.indice + 1) % s.por_rodada = 0 then
@@ -538,7 +576,7 @@ begin
 
   return query
   select s.indice,
-         array_length(s.perguntas_ids, 1),
+         array_length(s.modos, 1) * s.por_rodada,
          s.rodada,
          array_length(s.modos, 1),
          coalesce(s.modos[s.rodada + 1], 'classica'),
@@ -562,7 +600,7 @@ begin
                  where e.sala_id = s.id and e.indice = s.indice and e.texto is not null order by e.id)
          else '{}'::text[] end,
          (s.resolvida >= s.indice
-          and (s.indice + 1 >= array_length(s.perguntas_ids, 1)
+          and (s.indice + 1 >= array_length(s.modos, 1) * s.por_rodada
                or exists (select 1 from jogadores j where j.sala_id = s.id and j.pontos >= s.meta_pontos)))
   from salas s
   join perguntas p on p.id = s.perguntas_ids[s.indice + 1]
@@ -571,7 +609,8 @@ begin
 end $$;
 
 -- Responde a pergunta atual (os pontos são calculados quando ela termina).
-create or replace function responder(p_sala uuid, p_opcao int)
+-- p_alvo: no roubo e na sobrevivência, de quem roubar / tirar a vida se acertar.
+create or replace function responder(p_sala uuid, p_opcao int, p_alvo uuid default null)
 returns void
 language plpgsql security definer set search_path = public as $$
 declare
@@ -605,7 +644,13 @@ begin
     raise exception 'Você já respondeu';
   end if;
 
-  insert into respostas (sala_id, user_id, indice, opcao) values (p_sala, auth.uid(), s.indice, p_opcao);
+  if p_alvo is not null and (p_alvo = auth.uid() or not exists (
+       select 1 from jogadores j where j.sala_id = p_sala and j.user_id = p_alvo)) then
+    raise exception 'Escolha um adversário desta sala';
+  end if;
+
+  insert into respostas (sala_id, user_id, indice, opcao, alvo)
+  values (p_sala, auth.uid(), s.indice, p_opcao, case when v_modo in ('roubo', 'vidas') then p_alvo end);
   update jogadores set ultima_resposta = s.indice where sala_id = p_sala and user_id = auth.uid();
 
   -- Todos que podiam responder já responderam? Encerra e calcula agora.
@@ -619,9 +664,23 @@ begin
   end if;
 end $$;
 
+-- Vota no tema da rodada (pode trocar o voto até a rodada começar).
+create or replace function votar_tema(p_sala uuid, p_tema text)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare s salas;
+begin
+  select * into s from salas where id = p_sala;
+  if not found or s.estado <> 'rodada' then raise exception 'A votação já acabou'; end if;
+  if not eh_jogador(p_sala) then raise exception 'Você não está nesta sala'; end if;
+  if not (p_tema = any (s.temas_opcoes)) then raise exception 'Tema inválido'; end if;
+
+  update jogadores set voto_tema = p_tema where sala_id = p_sala and user_id = auth.uid();
+end $$;
+
 -- Placar (os pontos só mudam quando cada pergunta termina).
 create or replace function placar(p_sala uuid)
-returns table (user_id uuid, nome text, pontos int, respondeu boolean, vidas int, eliminado boolean)
+returns table (user_id uuid, nome text, pontos int, respondeu boolean, vidas int, eliminado boolean, voto text)
 language plpgsql security definer set search_path = public as $$
 #variable_conflict use_column
 begin
@@ -633,7 +692,8 @@ begin
          j.pontos,
          (s.estado = 'pergunta' and j.ultima_resposta = s.indice),
          j.vidas,
-         (s.estado in ('rodada', 'pergunta') and coalesce(s.modos[s.rodada + 1], '') = 'vidas' and j.vidas <= 0)
+         (s.estado in ('rodada', 'pergunta') and coalesce(s.modos[s.rodada + 1], '') = 'vidas' and j.vidas <= 0),
+         case when s.estado = 'rodada' then j.voto_tema end
   from jogadores j
   join salas s on s.id = j.sala_id
   where j.sala_id = p_sala and eh_jogador(p_sala)
@@ -646,15 +706,17 @@ end $$;
 revoke execute on function gerar_codigo(), eh_jogador(uuid), validar_nome(text),
   tempo_da_pergunta(text, int), aplicar_pontos(uuid, int, uuid, int, text),
   resolver_pergunta(uuid), abrir_rodada(uuid, int), iniciar_pergunta(uuid, int),
-  tempo_leitura(text)
+  tempo_leitura(text), escolher_tema(uuid)
   from public, anon, authenticated;
 
 revoke execute on function listar_categorias(), criar_sala(int, text), entrar_sala(text, text),
-  proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int), placar(uuid)
+  proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
+  votar_tema(uuid, text)
   from public, anon;
 
 grant execute on function listar_categorias(), criar_sala(int, text), entrar_sala(text, text),
-  proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int), placar(uuid)
+  proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
+  votar_tema(uuid, text)
   to authenticated;
 
 -- ---------------------------------------------------------------------

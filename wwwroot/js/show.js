@@ -93,30 +93,88 @@ window.show = (() => {
     }
 
     // --------------------------------------------------------------- narrador
+    // A qualidade depende das vozes instaladas no aparelho/navegador. As mais humanas são
+    // as "Natural"/"Online" (Microsoft Edge) e as neurais/aprimoradas de Android e iPhone.
+    const CHAVE_VOZ = 'quizshow.voz', CHAVE_VELOCIDADE = 'quizshow.velocidade';
     let voz = null;
-    function escolherVoz() {
-        const vozes = speechSynthesis.getVoices();
-        const pt = vozes.filter(v => (v.lang || '').replace('_', '-').toLowerCase().startsWith('pt'));
-        voz = pt.find(v => /pt-br/i.test(v.lang.replace('_', '-')) && /natural|online|google/i.test(v.name))
-            || pt.find(v => /pt-br/i.test(v.lang.replace('_', '-')))
-            || pt[0] || null;
+    let velocidade = parseFloat(localStorage.getItem(CHAVE_VELOCIDADE)) || 1;
+
+    const temFala = 'speechSynthesis' in window;
+    const idioma = v => (v.lang || '').replace('_', '-').toLowerCase();
+
+    // Nota de "naturalidade" de uma voz pelo nome
+    function nota(v) {
+        let n = 0;
+        if (/natural/i.test(v.name)) n += 100;
+        if (/online|neural|wavenet|premium|enhanced|aprimorad|siri/i.test(v.name)) n += 60;
+        if (/google/i.test(v.name)) n += 30;
+        if (idioma(v) === 'pt-br') n += 20;
+        if (!v.localService) n += 5;
+        if (/espeak|desktop/i.test(v.name)) n -= 50;
+        return n;
     }
-    if ('speechSynthesis' in window) {
+
+    function vozesPt() {
+        if (!temFala) return [];
+        return speechSynthesis.getVoices()
+            .filter(v => idioma(v).startsWith('pt'))
+            .sort((a, b) => nota(b) - nota(a));
+    }
+
+    function escolherVoz() {
+        const pt = vozesPt();
+        const salva = localStorage.getItem(CHAVE_VOZ);
+        voz = pt.find(v => v.name === salva) || pt[0] || null;
+    }
+    if (temFala) {
         escolherVoz();
         speechSynthesis.addEventListener?.('voiceschanged', escolherVoz);
     }
 
-    function narrar(texto) {
-        if (!prefs.narrador || !texto || !('speechSynthesis' in window)) return;
-        try {
-            speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance(texto);
-            u.lang = 'pt-BR';
+    function vozes() {
+        const pt = vozesPt();
+        return pt.map((v, i) => ({
+            nome: v.name,
+            rotulo: v.name.replace(/^Microsoft /, '').replace(/ - Portuguese \((Brazil|Portugal)\)/i, '')
+                + (idioma(v) === 'pt-pt' ? ' (Portugal)' : '') + (i === 0 ? ' ★' : ''),
+            atual: voz?.name === v.name,
+        }));
+    }
+
+    function definirVoz(nome) {
+        try { localStorage.setItem(CHAVE_VOZ, nome || ''); } catch { }
+        escolherVoz();
+    }
+
+    function definirVelocidade(v) {
+        velocidade = Math.min(1.4, Math.max(0.8, Number(v) || 1));
+        try { localStorage.setItem(CHAVE_VELOCIDADE, String(velocidade)); } catch { }
+    }
+
+    function falar(texto) {
+        speechSynthesis.cancel();
+        // Frases curtas soam mais naturais (pausas nos pontos) e evitam o corte de falas
+        // longas de algumas vozes online do Chrome.
+        const frases = texto.match(/[^.!?…]+[.!?…]*/g) || [texto];
+        for (const f of frases) {
+            if (!f.trim()) continue;
+            const u = new SpeechSynthesisUtterance(f.trim());
+            u.lang = voz?.lang || 'pt-BR';
             if (voz) u.voice = voz;
-            u.rate = 1.1;
-            u.pitch = 1.05;
+            u.rate = velocidade;
+            u.pitch = 1;
             speechSynthesis.speak(u);
-        } catch { /* sem narrador */ }
+        }
+    }
+
+    function narrar(texto) {
+        if (!prefs.narrador || !texto || !temFala) return;
+        try { falar(texto); } catch { /* sem narrador */ }
+    }
+
+    function testarVoz() {
+        if (!temFala) return;
+        try { falar('Olá! Eu sou o narrador do QuizShow. Preparados para a próxima pergunta?'); } catch { }
     }
 
     function calar() {
@@ -205,6 +263,25 @@ window.show = (() => {
         });
     }
 
+    // ------------------------------------------- teclado (setas e 1–4 nas opções)
+    let ouvinteTeclas = null;
+    function ouvirTeclas(ref) {
+        pararTeclas();
+        ouvinteTeclas = e => {
+            if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+            const teclas = ['ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown', '1', '2', '3', '4'];
+            if (!teclas.includes(e.key)) return;
+            e.preventDefault();
+            ref.invokeMethodAsync('Tecla', e.key).catch(() => { });
+        };
+        window.addEventListener('keydown', ouvinteTeclas);
+    }
+    function pararTeclas() {
+        if (ouvinteTeclas) window.removeEventListener('keydown', ouvinteTeclas);
+        ouvinteTeclas = null;
+    }
+
     async function compartilhar(titulo, texto, url) {
         if (navigator.share) {
             try { await navigator.share({ title: titulo, text: texto, url }); return true; } catch { return true; }
@@ -218,5 +295,5 @@ window.show = (() => {
         if (!prefs.narrador) calar();
     }
 
-    return { tocar, narrar, calar, confete, vibrar, flip, configurar, avisarSeBloqueado, compartilhar };
+    return { tocar, narrar, calar, vozes, definirVoz, definirVelocidade, testarVoz, velocidade: () => velocidade, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
 })();

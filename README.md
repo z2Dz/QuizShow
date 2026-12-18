@@ -20,15 +20,17 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 
 - O host escolhe a **meta**: 1000 pts (3 rodadas), 2000 (5) ou 3000 (7). Cada rodada tem 5 perguntas.
 - Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, vence quem tiver mais pontos.
-- Cada rodada tem um **tema** e um **modo**. A primeira é sempre Clássica, a última é sempre
-  Pontos em dobro, e as do meio são sorteadas:
+- Cada rodada tem um **modo**. A primeira é sempre Clássica, a última é sempre Pontos em dobro,
+  e as do meio são sorteadas.
+- O **tema** de cada rodada é votado pelos jogadores na abertura da rodada (3 opções). O mais votado
+  vence; empate ou ninguém votou: sorteio entre as opções.
 
 | Modo | Regra |
 |---|---|
 | 🎯 Clássica | 100 por acerto + até 50 de bônus por rapidez |
 | 💰 Pontos em dobro | tudo vale o dobro |
-| 🦝 Roubo | quem acerta rouba 100 do adversário com mais pontos |
-| ❤️ Sobrevivência | 3 vidas; quem acerta tira uma vida do adversário vivo com mais pontos; quem perde todas é eliminado da rodada e perde 100; quem sobrevive ganha +100 |
+| 🦝 Roubo | cada um escolhe um alvo; quem acerta rouba 100 dele (sem escolha: do adversário com mais pontos) |
+| ❤️ Sobrevivência | 3 vidas; cada um escolhe um alvo e, se acertar, tira uma vida dele (sem escolha: do adversário vivo com mais pontos); quem perde todas é eliminado da rodada e perde 100; quem sobrevive ganha +100 |
 | 👍 Sim ou Não | perguntas de sim/não, 10 segundos |
 | ⚡ Relâmpago | 8 segundos; o primeiro a acertar leva 200, os outros que acertarem levam 50 |
 | 💣 Tudo ou nada | acerto vale 150 + bônus; errar ou não responder tira 100 |

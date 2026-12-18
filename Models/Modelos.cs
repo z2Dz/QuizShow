@@ -22,6 +22,7 @@ public class Sala : BaseModel
     [Column("modos")] public List<string> Modos { get; set; } = new();
     [Column("categorias")] public List<string> Categorias { get; set; } = new();
     [Column("resolvida")] public int Resolvida { get; set; } = -1;
+    [Column("temas_opcoes")] public List<string> TemasOpcoes { get; set; } = new();
 
     public int TotalRodadas => Modos.Count;
     public string ModoAtual => Rodada >= 0 && Rodada < Modos.Count ? Modos[Rodada] : "classica";
@@ -73,6 +74,8 @@ public class ItemPlacar
     [JsonPropertyName("respondeu")] public bool Respondeu { get; set; }
     [JsonPropertyName("vidas")] public int Vidas { get; set; }
     [JsonPropertyName("eliminado")] public bool Eliminado { get; set; }
+    /// <summary>Tema em que votou (só na abertura da rodada).</summary>
+    [JsonPropertyName("voto")] public string? Voto { get; set; }
 }
 
 /// <summary>Resultado da função listar_categorias.</summary>
@@ -94,9 +97,9 @@ public static class ModosRodada
         new ModoRodada("dobro", "Pontos em dobro", "💰",
             "Rodada final: todo acerto vale o dobro. Hora da virada!"),
         new ModoRodada("roubo", "Roubo", "🦝",
-            "Quem acerta rouba 100 pontos do adversário com mais pontos."),
+            "Escolha um alvo: se acertar, rouba 100 pontos dele."),
         new ModoRodada("vidas", "Sobrevivência", "❤️",
-            "Todos têm 3 vidas. Quem acerta tira uma vida do adversário vivo com mais pontos. " +
+            "Todos têm 3 vidas. Escolha um alvo: se acertar, tira uma vida dele. " +
             "Perdeu todas: eliminado da rodada e −100. Quem sobreviver ganha +100."),
         new ModoRodada("simnao", "Sim ou Não", "👍",
             "Só duas opções e 10 segundos para responder."),

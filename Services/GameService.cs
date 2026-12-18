@@ -113,14 +113,25 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
     public Task AvancarAsync() =>
         sb.Rpc("proxima_pergunta", new Dictionary<string, object> { ["p_sala"] = Sala!.Id });
 
-    public async Task ResponderAsync(int opcao)
+    /// <param name="alvo">No roubo e na sobrevivência: de quem roubar / tirar a vida (null = automático).</param>
+    public async Task ResponderAsync(int opcao, Guid? alvo = null)
     {
-        await sb.Rpc("responder", new Dictionary<string, object>
+        var args = new Dictionary<string, object>
         {
             ["p_sala"] = Sala!.Id,
             ["p_opcao"] = opcao,
-        });
+        };
+        if (alvo is not null) args["p_alvo"] = alvo.Value;
+        await sb.Rpc("responder", args);
         await CarregarPerguntaAsync();
+        await CarregarPlacarAsync();
+        Mudou?.Invoke();
+    }
+
+    /// <summary>Vota no tema da rodada (dá para trocar até a rodada começar).</summary>
+    public async Task VotarTemaAsync(string tema)
+    {
+        await sb.Rpc("votar_tema", new Dictionary<string, object> { ["p_sala"] = Sala!.Id, ["p_tema"] = tema });
         await CarregarPlacarAsync();
         Mudou?.Invoke();
     }

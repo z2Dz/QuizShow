@@ -48,12 +48,33 @@ public sealed class ShowService(IJSRuntime js)
         if (Narrador) Narrar("Narrador ligado!");
     }
 
+    /// <summary>Vozes em português do aparelho, da mais natural para a mais robótica.</summary>
+    public List<VozNarrador> ListarVozes()
+    {
+        try { return JsSync.Invoke<List<VozNarrador>>("show.vozes") ?? new(); }
+        catch { return new(); }
+    }
+
+    public void DefinirVoz(string nome)
+    {
+        Chamar("show.definirVoz", nome);
+        TestarVoz();
+    }
+
+    public double Velocidade
+    {
+        get { try { return JsSync.Invoke<double>("show.velocidade"); } catch { return 1; } }
+        set => Chamar("show.definirVelocidade", value);
+    }
+
+    public void TestarVoz() => Chamar("show.testarVoz");
+
     public void Tocar(string som) => Chamar("show.tocar", som);
     public void Narrar(string texto) => Chamar("show.narrar", texto);
     public void Calar() => Chamar("show.calar");
     public void Confete(int quantidade = 140) => Chamar("show.confete", quantidade);
     public void Vibrar(int ms) => Chamar("show.vibrar", ms);
-    public void AnimarPlacar() => Chamar("show.flip", ".placar");
+    public void AnimarPlacar() => Chamar("show.flip", ".placar, .placar-lateral");
     public void AvisarSeSomBloqueado() => Chamar("show.avisarSeBloqueado");
 
     public async Task<bool> CompartilharAsync(string titulo, string texto, string url)
@@ -76,3 +97,8 @@ public sealed class ShowService(IJSRuntime js)
         catch { /* efeito é enfeite: nunca pode derrubar o jogo */ }
     }
 }
+
+public sealed record VozNarrador(
+    [property: System.Text.Json.Serialization.JsonPropertyName("nome")] string Nome,
+    [property: System.Text.Json.Serialization.JsonPropertyName("rotulo")] string Rotulo,
+    [property: System.Text.Json.Serialization.JsonPropertyName("atual")] bool Atual);

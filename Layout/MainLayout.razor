@@ -1,4 +1,4 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 @implements IDisposable
 @inject ShowService Show
 
@@ -8,23 +8,89 @@
     <header class="topo">
         <a href="" class="logo"><span class="marca">?</span><span>Quiz<b>Show</b></span></a>
         <div class="controles">
-            <button class="controle @(Show.Narrador ? "" : "desligado")" @onclick="Show.AlternarNarrador"
-                    title="@(Show.Narrador ? "Desligar narrador" : "Ligar narrador")" aria-pressed="@Show.Narrador">🎙️</button>
+            <button class="controle @(Show.Narrador ? "" : "desligado")" @onclick="AbrirPainel"
+                    title="Narrador" aria-expanded="@painel">🎙️</button>
             <button class="controle @(Show.Som ? "" : "desligado")" @onclick="Show.AlternarSom"
                     title="@(Show.Som ? "Desligar sons" : "Ligar sons")" aria-pressed="@Show.Som">@(Show.Som ? "🔊" : "🔈")</button>
+
+            @if (painel)
+            {
+                <div class="painel-voz" role="dialog" aria-label="Narrador">
+                    <label>
+                        Narrador
+                        <input type="checkbox" checked="@Show.Narrador" @onchange="_ => Show.AlternarNarrador()" />
+                    </label>
+
+                    @if (vozes.Count > 0)
+                    {
+                        <label for="voz" style="margin-bottom:.35rem">Voz</label>
+                        <select id="voz" @onchange="e => TrocarVoz(e.Value?.ToString())">
+                            @foreach (var v in vozes)
+                            {
+                                <option value="@v.Nome" selected="@v.Atual">@v.Rotulo</option>
+                            }
+                        </select>
+
+                        <label for="velocidade" style="margin:.8rem 0 .35rem">Velocidade <small>@velocidade.ToString("0.0")×</small></label>
+                        <input id="velocidade" type="range" min="0.8" max="1.4" step="0.1" value="@velocidade.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                               @onchange="e => TrocarVelocidade(e.Value?.ToString())" />
+
+                        <button class="botao secundario" @onclick="Show.TestarVoz">▶ Ouvir a voz</button>
+                        <p class="dica">
+                            As vozes vêm do seu aparelho. As mais humanas são as <b>“Natural”</b> do
+                            Microsoft Edge (Francisca, Antonio, Thalita); no Android e no iPhone, as vozes “aprimoradas”.
+                        </p>
+                    }
+                    else
+                    {
+                        <p class="dica">Este navegador não tem vozes em português.</p>
+                    }
+                </div>
+            }
         </div>
     </header>
 
-    <main class="conteudo">
+    <main class="conteudo" @onclick="() => painel = false">
         @Body
     </main>
 </div>
 
 @code {
+    bool painel;
+    List<VozNarrador> vozes = new();
+    double velocidade = 1;
+
     protected override void OnInitialized()
     {
         Show.Carregar();
         Show.Mudou += AoMudar;
+    }
+
+    void AbrirPainel()
+    {
+        painel = !painel;
+        if (painel)
+        {
+            vozes = Show.ListarVozes();
+            velocidade = Show.Velocidade;
+        }
+    }
+
+    void TrocarVoz(string? nome)
+    {
+        if (string.IsNullOrEmpty(nome)) return;
+        Show.DefinirVoz(nome);
+        vozes = Show.ListarVozes();
+    }
+
+    void TrocarVelocidade(string? valor)
+    {
+        if (double.TryParse(valor, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
+        {
+            Show.Velocidade = v;
+            velocidade = Show.Velocidade;
+            Show.TestarVoz();
+        }
     }
 
     void AoMudar() => InvokeAsync(StateHasChanged);
