@@ -19,18 +19,42 @@
 else
 {
     <div class="cartao">
-        <h1 class="titulo">Quem sabe mais <span class="texto-brilho">ganha o show!</span></h1>
-        <p class="dica">Crie uma sala, chame os amigos pelo código e disputem rodadas cheias de reviravoltas.</p>
+        <div class="home-topo">
+            <div>
+                <h1 class="titulo">Quem sabe mais <span class="texto-brilho">ganha o show!</span></h1>
+                <p class="dica">Crie uma sala, chame os amigos pelo código e disputem rodadas cheias de reviravoltas.</p>
+            </div>
+            <Narrador Expressao="acenando" Tamanho="130" />
+        </div>
         <div class="vitrine" aria-label="Modos de rodada">
             <span>🦝 Roubo</span><span>❤️ Sobrevivência</span><span>⚡ Relâmpago</span><span>💣 Tudo ou nada</span><span>👍 Sim ou Não</span><span>💰 Dobro</span>
         </div>
 
         <label class="rotulo" for="apelido">Seu apelido</label>
         <div class="apelido">
-            <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Tamanho="52" />
+            <button class="trocar-avatar" title="Escolher avatar" aria-expanded="@escolhendoAvatar" @onclick="() => escolhendoAvatar = !escolhendoAvatar">
+                <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="@(avatar ?? "")" Tamanho="52" />
+                <span class="lapis" aria-hidden="true">✏️</span>
+            </button>
             <input id="apelido" class="campo" maxlength="20" placeholder="Como vão te chamar no show?"
                    autocomplete="nickname" @bind="apelido" @bind:event="oninput" />
         </div>
+        @if (escolhendoAvatar)
+        {
+            <div class="galeria-avatares" role="listbox" aria-label="Escolha seu avatar">
+                <button class="opcao-avatar @(avatar is null ? "escolhido" : "")" role="option" aria-selected="@(avatar is null)"
+                        title="Só a inicial do apelido" @onclick="() => EscolherAvatar(null)">
+                    <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="" Tamanho="58" />
+                </button>
+                @foreach (var (id, nome) in Avatares.Todos)
+                {
+                    <button class="opcao-avatar @(avatar == id ? "escolhido" : "")" role="option" aria-selected="@(avatar == id)"
+                            title="@nome" @onclick="() => EscolherAvatar(id)">
+                        <img src="@Avatares.Url(id)" alt="@nome" width="58" height="58" loading="lazy" />
+                    </button>
+                }
+            </div>
+        }
 
         <div class="segmentos @(criar ? "" : "direita")" role="tablist">
             <span class="indicador" aria-hidden="true"></span>
@@ -46,7 +70,7 @@ else
             }
             else if (categorias.Count == 0)
             {
-                <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/seed.sql</code> e <code>supabase/seed_extra.sql</code> no Supabase.</p>
+                <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/seed.sql</code>, <code>supabase/seed_extra.sql</code> e <code>supabase/seed_temas.sql</code> no Supabase.</p>
             }
             else
             {
@@ -92,6 +116,8 @@ else
     [SupplyParameterFromQuery(Name = "codigo")] public string? CodigoDoLink { get; set; }
 
     string apelido = "";
+    string? avatar;
+    bool escolhendoAvatar;
     string codigo = "";
     int meta = 2000;
     List<Categoria>? categorias;
@@ -107,6 +133,17 @@ else
 
         try { apelido = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.apelido") ?? ""; }
         catch { /* sem localStorage: segue sem apelido salvo */ }
+
+        // Avatar salvo; na primeira visita, sorteia um (dá para trocar clicando nele)
+        string? salvo = null;
+        try { salvo = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.avatar"); } catch { }
+        avatar = salvo switch
+        {
+            null => Avatares.Todos[Random.Shared.Next(Avatares.Todos.Length)].Id,
+            "" => null,
+            _ => Avatares.Existe(salvo) ? salvo : null,
+        };
+        if (salvo is null) await SalvarAvatar();
 
         if (!string.IsNullOrWhiteSpace(CodigoDoLink))
         {
@@ -127,15 +164,27 @@ else
 
     Task Criar() => Executar(async () =>
     {
-        var c = await Game.CriarSalaAsync(meta, apelido);
+        var c = await Game.CriarSalaAsync(meta, apelido, avatar ?? "");
         Nav.NavigateTo($"sala/{c}");
     });
 
     Task Entrar() => Executar(async () =>
     {
-        var c = await Game.EntrarSalaAsync(codigo, apelido);
+        var c = await Game.EntrarSalaAsync(codigo, apelido, avatar ?? "");
         Nav.NavigateTo($"sala/{c}");
     });
+
+    async Task EscolherAvatar(string? id)
+    {
+        avatar = id;
+        escolhendoAvatar = false;
+        await SalvarAvatar();
+    }
+
+    async Task SalvarAvatar()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", "quizshow.avatar", avatar ?? ""); } catch { }
+    }
 
     async Task EnterParaEntrar(KeyboardEventArgs e)
     {

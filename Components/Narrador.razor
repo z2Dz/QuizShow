@@ -1,0 +1,120 @@
+@* Apresentador do show: um pinguim 2D original, desenhado em SVG.
+   Expressao muda a pose (veja .boneco.* em app.css); o bico abre e fecha sozinho
+   conforme a voz, pela variável CSS --boca que o show.js atualiza. *@
+@implements IDisposable
+@inject ShowService Show
+
+@if (Show.Boneco)
+{
+    <div class="apresentador @Classe">
+        <svg class="boneco @Expressao" viewBox="0 0 200 250" role="img" aria-label="Apresentador do QuizShow"
+             style="width:@(Tamanho)px">
+            <defs>
+                <linearGradient id="bn-corpo" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#2b3160" />
+                    <stop offset="1" stop-color="#151935" />
+                </linearGradient>
+                <linearGradient id="bn-lente" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#3a3f6e" />
+                    <stop offset=".55" stop-color="#0c0e1f" />
+                </linearGradient>
+                <linearGradient id="bn-quepe" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#4a2bb8" />
+                    <stop offset="1" stop-color="#2a1474" />
+                </linearGradient>
+            </defs>
+
+            <ellipse class="sombra" cx="100" cy="244" rx="62" ry="6" />
+
+            <g class="pes">
+                <ellipse cx="76" cy="236" rx="22" ry="8" fill="#ff9f1c" />
+                <ellipse cx="124" cy="236" rx="22" ry="8" fill="#ff9f1c" />
+            </g>
+
+            <g class="corpo">
+                <!-- asa esquerda (segura o microfone) -->
+                <g class="asa asa-esq">
+                    <path d="M46 132 Q12 172 26 208 Q42 198 54 160 Z" fill="url(#bn-corpo)" />
+                    <g class="microfone">
+                        <rect x="21" y="196" width="7" height="22" rx="3" fill="#2a2d45" transform="rotate(-18 24 207)" />
+                        <circle cx="21" cy="194" r="8" fill="#c9cdf0" />
+                        <path d="M14 192 h14 M15 196 h12" stroke="#8a8fb8" stroke-width="1.5" />
+                    </g>
+                </g>
+                <!-- asa direita (acena, aponta, comemora) -->
+                <g class="asa asa-dir">
+                    <path d="M154 132 Q188 172 174 208 Q158 198 146 160 Z" fill="url(#bn-corpo)" />
+                </g>
+
+                <ellipse cx="100" cy="166" rx="68" ry="76" fill="url(#bn-corpo)" />
+                <ellipse cx="100" cy="176" rx="48" ry="60" fill="#f4f6ff" />
+
+                <!-- gravata-borboleta -->
+                <g class="gravata">
+                    <path d="M100 141 L80 131 L80 151 Z" fill="#ff4f8b" />
+                    <path d="M100 141 L120 131 L120 151 Z" fill="#ff4f8b" />
+                    <circle cx="100" cy="141" r="5.5" fill="#ffd23f" />
+                </g>
+
+                <!-- cabeça -->
+                <g class="cabeca">
+                    <circle cx="100" cy="82" r="56" fill="url(#bn-corpo)" />
+                    <ellipse cx="100" cy="108" rx="37" ry="22" fill="#f4f6ff" />
+
+                    <!-- olhos (aparecem quando os óculos escorregam) -->
+                    <g class="olhos">
+                        <circle cx="80" cy="90" r="10" fill="#fff" />
+                        <circle cx="120" cy="90" r="10" fill="#fff" />
+                        <circle class="pupila" cx="81" cy="91" r="4.5" fill="#151935" />
+                        <circle class="pupila" cx="121" cy="91" r="4.5" fill="#151935" />
+                    </g>
+
+                    <!-- bico: parte de baixo desce com a voz -->
+                    <g class="bico">
+                        <ellipse cx="100" cy="111" rx="12" ry="7" fill="#5a1030" />
+                        <path class="bico-baixo" d="M86 107 Q100 106 114 107 Q108 121 100 121 Q92 121 86 107 Z" fill="#e07800" />
+                        <path class="bico-cima" d="M79 103 Q100 91 121 103 Q111 112 100 112 Q89 112 79 103 Z" fill="#ff9f1c" />
+                        <path d="M88 100 Q100 95 112 100" stroke="#ffc46b" stroke-width="2" fill="none" stroke-linecap="round" />
+                    </g>
+
+                    <!-- óculos escuros -->
+                    <g class="oculos">
+                        <path d="M62 82 Q80 77 94 83 Q94 98 80 100 Q64 99 62 82 Z" fill="url(#bn-lente)" stroke="#ffd23f" stroke-width="2.5" stroke-linejoin="round" />
+                        <path d="M106 83 Q120 77 138 82 Q136 99 120 100 Q106 98 106 83 Z" fill="url(#bn-lente)" stroke="#ffd23f" stroke-width="2.5" stroke-linejoin="round" />
+                        <path d="M94 84 Q100 80 106 84" stroke="#ffd23f" stroke-width="2.5" fill="none" />
+                        <path class="brilho" d="M68 86 L76 81 M112 86 L120 81" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".8" />
+                    </g>
+
+                    <!-- quepe de apresentador -->
+                    <g class="quepe">
+                        <path d="M48 60 Q100 4 152 60 L148 70 Q100 56 52 70 Z" fill="url(#bn-quepe)" />
+                        <path d="M51 64 Q100 50 149 64 L147 74 Q100 61 53 74 Z" fill="#ffd23f" />
+                        <path d="M56 73 Q100 63 144 73 Q122 86 100 84 Q78 86 56 73 Z" fill="#14093d" />
+                        <circle cx="100" cy="40" r="10" fill="#ffd23f" />
+                        <text x="100" y="45" text-anchor="middle" font-size="14" font-weight="900" fill="#2a1474" font-family="Arial Black, Arial, sans-serif">?</text>
+                    </g>
+
+                    <!-- gota de suor (nervoso) -->
+                    <path class="suor" d="M146 72 Q152 82 146 86 Q140 82 146 72 Z" fill="#8fd3ff" />
+                </g>
+            </g>
+        </svg>
+        @if (ChildContent is not null)
+        {
+            <div class="balao">@ChildContent</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>parado, acenando, apresentando, pensando, nervoso, feliz, triste, assustado, aplaudindo.</summary>
+    [Parameter] public string Expressao { get; set; } = "parado";
+    [Parameter] public int Tamanho { get; set; } = 140;
+    [Parameter] public string? Classe { get; set; }
+    /// <summary>Texto do balão de fala (opcional).</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    protected override void OnInitialized() => Show.Mudou += Atualizar;
+    void Atualizar() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Show.Mudou -= Atualizar;
+}

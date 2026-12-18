@@ -14,8 +14,9 @@
 --     que define o número de rodadas (3, 5 ou 7), com 5 perguntas cada.
 --   * Cada rodada tem um modo: a 1ª é sempre "classica", a última é sempre
 --     "dobro" e as do meio são modos especiais sorteados.
---   * Na abertura de cada rodada os jogadores votam no tema entre 3 opções;
---     o mais votado vence (empate: sorteio). As perguntas são sorteadas aí.
+--   * Na abertura de cada rodada um jogador é sorteado (em rodízio) para escolher
+--     o tema entre 3 opções; as perguntas da rodada são sorteadas desse tema.
+--   * A ordem das opções é embaralhada a cada pergunta.
 --   * No roubo e na sobrevivência cada jogador escolhe o alvo (de quem roubar /
 --     de quem tirar a vida). Sem escolha, o alvo é o adversário com mais pontos.
 --   * Quem chegar à meta primeiro vence (o jogo acaba no fim da pergunta).
@@ -41,7 +42,7 @@ begin
                         'gerar_codigo', 'eh_jogador', 'validar_nome',
                         'aplicar_pontos', 'resolver_pergunta', 'tempo_da_pergunta',
                         'abrir_rodada', 'iniciar_pergunta', 'tempo_leitura',
-                        'escolher_tema', 'votar_tema')
+                        'escolher_tema', 'votar_tema', 'definir_tema', 'validar_avatar')
   loop
     execute 'drop function ' || f.assinatura;
   end loop;
@@ -121,7 +122,11 @@ alter table jogadores add column if not exists vidas           int  not null def
 alter table respostas add column if not exists criada_em       timestamptz not null default now();
 alter table respostas add column if not exists pontos          int  not null default 0;
 alter table salas     add column if not exists temas_opcoes    text[] not null default '{}';
+alter table salas     add column if not exists ordem           int[]  not null default '{}';  -- ordem embaralhada das opções
+alter table salas     add column if not exists escolhe_tema    uuid;                          -- quem escolhe o tema da rodada
+alter table salas     add column if not exists escolheram      uuid[] not null default '{}';  -- quem já escolheu (rodízio)
 alter table jogadores add column if not exists voto_tema       text;
+alter table jogadores add column if not exists avatar          text;   -- imagem escolhida (wwwroot/img/avatares/<avatar>.webp)
 alter table respostas add column if not exists alvo            uuid;
 alter table respostas alter column pontos set default 0;     -- coluna antiga, não usada mais
 alter table salas     alter column categoria drop not null;  -- coluna antiga, não usada mais
@@ -192,6 +197,12 @@ begin
   end if;
   return p_nome;
 end $$;
+
+-- Avatar: só o nome do arquivo da imagem (letras minúsculas, números e hífen); outro valor vira "sem imagem".
+create or replace function validar_avatar(p_avatar text)
+returns text language sql immutable as $$
+  select case when p_avatar ~ '^[a-z0-9-]{1,30}$' then p_avatar end
+$$;
 
 -- Tempo de resposta conforme o modo da rodada
 create or replace function tempo_da_pergunta(p_modo text, p_tempo int)
@@ -270,12 +281,11 @@ begin
           perform aplicar_pontos(p_sala, s.indice, r.user_id, 2 * (100 + v_bonus), null);
 
         when 'relampago' then
+          -- só quem acertou primeiro pontua
           if not v_primeiro then
             v_primeiro := true;
             perform aplicar_pontos(p_sala, s.indice, r.user_id, 200,
-              format('⚡ %s foi o mais rápido e levou 200!', r.nome));
-          else
-            perform aplicar_pontos(p_sala, s.indice, r.user_id, 50, null);
+              format('⚡ %s acertou primeiro e levou 200!', r.nome));
           end if;
 
         when 'tudo_ou_nada' then
@@ -353,13 +363,24 @@ begin
   update salas set resolvida = s.indice where id = p_sala;
 end $$;
 
--- Mostra a tela de abertura da rodada com até 3 temas para votar
--- (todo mundo volta a ter 3 vidas e os votos zeram).
+-- Mostra a tela de abertura da rodada: sorteia quem escolhe o tema e
+-- separa até 3 temas (todo mundo volta a ter 3 vidas).
 create or replace function abrir_rodada(p_sala uuid, p_rodada int)
 returns void language plpgsql security definer set search_path = public as $$
-declare s salas; v_tipo text; v_opcoes text[];
+declare s salas; v_tipo text; v_opcoes text[]; v_escolhe uuid; v_escolheram uuid[];
 begin
   select * into s from salas where id = p_sala;
+
+  -- sorteia quem escolhe o tema, em rodízio (ninguém repete até todos escolherem)
+  v_escolheram := s.escolheram;
+  select j.user_id into v_escolhe from jogadores j
+   where j.sala_id = p_sala and j.user_id <> all (v_escolheram)
+   order by random() limit 1;
+  if v_escolhe is null then
+    v_escolheram := '{}';
+    select j.user_id into v_escolhe from jogadores j
+     where j.sala_id = p_sala order by random() limit 1;
+  end if;
   v_tipo := case when s.modos[p_rodada + 1] = 'simnao' then 'simnao' else 'multipla' end;
 
   -- temas com perguntas suficientes ainda não usadas; os que já saíram ficam por último
@@ -377,24 +398,24 @@ begin
 
   update salas
      set estado = 'rodada', rodada = p_rodada, temas_opcoes = v_opcoes,
+         escolhe_tema = v_escolhe, escolheram = v_escolheram || v_escolhe,
          pergunta_inicio = now(), pergunta_fim = now()
    where id = p_sala;
-  update jogadores set vidas = 3, voto_tema = null where sala_id = p_sala;
+  update jogadores set vidas = 3 where sala_id = p_sala;
 end $$;
 
--- Fecha a votação: o tema mais votado vence (empate ou ninguém votou: sorteio)
--- e as perguntas da rodada são sorteadas desse tema.
-create or replace function escolher_tema(p_sala uuid)
+-- Fixa o tema da rodada (p_tema nulo: sorteia uma das opções) e sorteia as perguntas.
+create or replace function escolher_tema(p_sala uuid, p_tema text)
 returns void language plpgsql security definer set search_path = public as $$
 declare s salas; v_tema text; v_tipo text; v_bloco bigint[];
 begin
   select * into s from salas where id = p_sala;
   v_tipo := case when s.modos[s.rodada + 1] = 'simnao' then 'simnao' else 'multipla' end;
 
-  select o into v_tema
-  from unnest(s.temas_opcoes) o
-  order by (select count(*) from jogadores j where j.sala_id = p_sala and j.voto_tema = o) desc, random()
-  limit 1;
+  v_tema := p_tema;
+  if v_tema is null or not (v_tema = any (s.temas_opcoes)) then
+    select o into v_tema from unnest(s.temas_opcoes) o order by random() limit 1;
+  end if;
 
   v_bloco := array(select p.id from perguntas p
                    where p.tipo = v_tipo and p.id <> all (s.perguntas_ids)
@@ -435,6 +456,10 @@ begin
   update salas
      set indice = p_indice,
          estado = 'pergunta',
+         -- opções em ordem aleatória: a posição i mostra a opção original ordem[i]
+         ordem = array(select g from generate_series(0, coalesce(
+                   (select array_length(p.opcoes, 1) from perguntas p where p.id = s.perguntas_ids[p_indice + 1]), 4) - 1) g
+                 order by random()),
          pergunta_inicio = now() + make_interval(secs => v_leitura),
          pergunta_fim = now() + make_interval(secs => v_leitura + v_tempo)
    where id = p_sala;
@@ -452,7 +477,7 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Cria a sala: a meta define as rodadas; cada rodada ganha um modo.
-create or replace function criar_sala(p_meta int, p_nome text)
+create or replace function criar_sala(p_meta int, p_nome text, p_avatar text default null)
 returns text
 language plpgsql security definer set search_path = public as $$
 declare
@@ -495,12 +520,12 @@ begin
   values (v_codigo, auth.uid(), '', '{}', p_meta, v_por, v_modos, '{}')
   returning id into v_id;
 
-  insert into jogadores (sala_id, user_id, nome) values (v_id, auth.uid(), p_nome);
+  insert into jogadores (sala_id, user_id, nome, avatar) values (v_id, auth.uid(), p_nome, validar_avatar(p_avatar));
   return v_codigo;
 end $$;
 
 -- Entra numa sala pelo código. Quem já está nela pode voltar a qualquer momento.
-create or replace function entrar_sala(p_codigo text, p_nome text)
+create or replace function entrar_sala(p_codigo text, p_nome text, p_avatar text default null)
 returns text
 language plpgsql security definer set search_path = public as $$
 declare s salas;
@@ -510,14 +535,21 @@ begin
   select * into s from salas where codigo = upper(trim(p_codigo));
   if not found then raise exception 'Sala não encontrada'; end if;
 
-  if eh_jogador(s.id) then return s.codigo; end if;
+  if eh_jogador(s.id) then
+    -- voltando para a sala: ainda no lobby, dá para trocar o avatar
+    if s.estado = 'lobby' and p_avatar is not null then
+      update jogadores set avatar = validar_avatar(p_avatar) where sala_id = s.id and user_id = auth.uid();
+    end if;
+    return s.codigo;
+  end if;
 
   if s.estado <> 'lobby' then raise exception 'Esse jogo já começou'; end if;
   if (select count(*) from jogadores j where j.sala_id = s.id) >= 12 then
     raise exception 'A sala está cheia (máximo de 12 jogadores)';
   end if;
 
-  insert into jogadores (sala_id, user_id, nome) values (s.id, auth.uid(), validar_nome(p_nome));
+  insert into jogadores (sala_id, user_id, nome, avatar)
+  values (s.id, auth.uid(), validar_nome(p_nome), validar_avatar(p_avatar));
   return s.codigo;
 end $$;
 
@@ -545,7 +577,11 @@ begin
   if s.estado = 'lobby' then
     perform abrir_rodada(p_sala, 0);
   elsif s.estado = 'rodada' then
-    perform escolher_tema(p_sala);
+    -- quem foi sorteado tem 15 s para escolher; depois disso o tema é sorteado
+    if now() < s.pergunta_fim + interval '15 seconds' then
+      raise exception 'Espere o tema ser escolhido';
+    end if;
+    perform escolher_tema(p_sala, null);
     perform iniciar_pergunta(p_sala, s.indice + 1);
   else -- pergunta
     perform resolver_pergunta(p_sala);
@@ -584,13 +620,13 @@ begin
          s.indice % s.por_rodada + 1,
          s.por_rodada,
          p.texto,
-         p.opcoes,
+         array(select p.opcoes[o + 1] from unnest(s.ordem) with ordinality as x(o, n) order by n),
          tempo_da_pergunta(coalesce(s.modos[s.rodada + 1], 'classica'), p.tempo_segundos),
          s.pergunta_inicio,
          s.pergunta_fim,
          now(),
-         case when s.resolvida >= s.indice then p.resposta_correta end,
-         a.opcao,
+         case when s.resolvida >= s.indice then array_position(s.ordem, p.resposta_correta) - 1 end,
+         array_position(s.ordem, a.opcao) - 1,
          case when s.resolvida >= s.indice then
            coalesce((select sum(e.delta) from eventos e
                      where e.sala_id = s.id and e.indice = s.indice and e.user_id = auth.uid()), 0)::int
@@ -638,6 +674,7 @@ begin
 
   select * into p from perguntas where id = s.perguntas_ids[s.indice + 1];
   if p_opcao < 0 or p_opcao >= array_length(p.opcoes, 1) then raise exception 'Opção inválida'; end if;
+  p_opcao := s.ordem[p_opcao + 1];   -- a tela mostra as opções embaralhadas
 
   if exists (select 1 from respostas r
              where r.sala_id = p_sala and r.user_id = auth.uid() and r.indice = s.indice) then
@@ -653,6 +690,13 @@ begin
   values (p_sala, auth.uid(), s.indice, p_opcao, case when v_modo in ('roubo', 'vidas') then p_alvo end);
   update jogadores set ultima_resposta = s.indice where sala_id = p_sala and user_id = auth.uid();
 
+  -- Relâmpago: a primeira resposta certa encerra a pergunta na hora.
+  if v_modo = 'relampago' and p_opcao = p.resposta_correta then
+    update salas set pergunta_fim = least(pergunta_fim, now()) where id = p_sala;
+    perform resolver_pergunta(p_sala);
+    return;
+  end if;
+
   -- Todos que podiam responder já responderam? Encerra e calcula agora.
   select count(*) into v_aptos from jogadores j
    where j.sala_id = p_sala and (v_modo <> 'vidas' or j.vidas > 0);
@@ -664,23 +708,24 @@ begin
   end if;
 end $$;
 
--- Vota no tema da rodada (pode trocar o voto até a rodada começar).
-create or replace function votar_tema(p_sala uuid, p_tema text)
+-- Quem foi sorteado escolhe o tema; a rodada começa na hora.
+create or replace function definir_tema(p_sala uuid, p_tema text)
 returns void
 language plpgsql security definer set search_path = public as $$
 declare s salas;
 begin
-  select * into s from salas where id = p_sala;
-  if not found or s.estado <> 'rodada' then raise exception 'A votação já acabou'; end if;
-  if not eh_jogador(p_sala) then raise exception 'Você não está nesta sala'; end if;
+  select * into s from salas where id = p_sala for update;
+  if not found or s.estado <> 'rodada' then raise exception 'O tema já foi escolhido'; end if;
+  if s.escolhe_tema is distinct from auth.uid() then raise exception 'Não é a sua vez de escolher o tema'; end if;
   if not (p_tema = any (s.temas_opcoes)) then raise exception 'Tema inválido'; end if;
 
-  update jogadores set voto_tema = p_tema where sala_id = p_sala and user_id = auth.uid();
+  perform escolher_tema(p_sala, p_tema);
+  perform iniciar_pergunta(p_sala, s.indice + 1);
 end $$;
 
 -- Placar (os pontos só mudam quando cada pergunta termina).
 create or replace function placar(p_sala uuid)
-returns table (user_id uuid, nome text, pontos int, respondeu boolean, vidas int, eliminado boolean, voto text)
+returns table (user_id uuid, nome text, pontos int, respondeu boolean, vidas int, eliminado boolean, avatar text)
 language plpgsql security definer set search_path = public as $$
 #variable_conflict use_column
 begin
@@ -693,7 +738,7 @@ begin
          (s.estado = 'pergunta' and j.ultima_resposta = s.indice),
          j.vidas,
          (s.estado in ('rodada', 'pergunta') and coalesce(s.modos[s.rodada + 1], '') = 'vidas' and j.vidas <= 0),
-         case when s.estado = 'rodada' then j.voto_tema end
+         j.avatar
   from jogadores j
   join salas s on s.id = j.sala_id
   where j.sala_id = p_sala and eh_jogador(p_sala)
@@ -706,17 +751,17 @@ end $$;
 revoke execute on function gerar_codigo(), eh_jogador(uuid), validar_nome(text),
   tempo_da_pergunta(text, int), aplicar_pontos(uuid, int, uuid, int, text),
   resolver_pergunta(uuid), abrir_rodada(uuid, int), iniciar_pergunta(uuid, int),
-  tempo_leitura(text), escolher_tema(uuid)
+  tempo_leitura(text), escolher_tema(uuid, text), validar_avatar(text)
   from public, anon, authenticated;
 
-revoke execute on function listar_categorias(), criar_sala(int, text), entrar_sala(text, text),
+revoke execute on function listar_categorias(), criar_sala(int, text, text), entrar_sala(text, text, text),
   proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
-  votar_tema(uuid, text)
+  definir_tema(uuid, text)
   from public, anon;
 
-grant execute on function listar_categorias(), criar_sala(int, text), entrar_sala(text, text),
+grant execute on function listar_categorias(), criar_sala(int, text, text), entrar_sala(text, text, text),
   proxima_pergunta(uuid), pergunta_atual(uuid), responder(uuid, int, uuid), placar(uuid),
-  votar_tema(uuid, text)
+  definir_tema(uuid, text)
   to authenticated;
 
 -- ---------------------------------------------------------------------

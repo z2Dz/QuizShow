@@ -20,10 +20,44 @@
                         Narrador
                         <input type="checkbox" checked="@Show.Narrador" @onchange="_ => Show.AlternarNarrador()" />
                     </label>
+                    <label>
+                        🐧 Mostrar o apresentador
+                        <input type="checkbox" checked="@Show.Boneco" @onchange="_ => Show.AlternarBoneco()" />
+                    </label>
+
+                    <div class="voz-ia">
+                        <label>
+                            <span>✨ Voz IA <small>(Faber)</small></span>
+                            <input type="checkbox" checked="@ia.Ligada" disabled="@(!ia.Suportada)" @onchange="e => TrocarVozIA((bool)(e.Value ?? false))" />
+                        </label>
+                        <small class="estado-ia">
+                            @if (!ia.Suportada)
+                            {
+                                <text>Este navegador não roda a voz IA.</text>
+                            }
+                            else if (!ia.Ligada)
+                            {
+                                <text>Voz neural mais humana, gerada no seu aparelho. Baixa ~90 MB na 1ª vez.</text>
+                            }
+                            else if (ia.Estado == "pronta")
+                            {
+                                <text>✅ Pronta! Funciona no seu aparelho, sem internet.</text>
+                            }
+                            else if (ia.Estado == "erro")
+                            {
+                                <text>⚠️ Não deu para carregar (@ia.Erro). Usando a voz do navegador.</text>
+                            }
+                            else
+                            {
+                                <text>⏳ Baixando a voz… @((ia.Progresso * 100).ToString("0"))% (enquanto isso, usa a voz do navegador)</text>
+                                <span class="barra-meta"><span style="width:@((ia.Progresso * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))%"></span></span>
+                            }
+                        </small>
+                    </div>
 
                     @if (vozes.Count > 0)
                     {
-                        <label for="voz" style="margin-bottom:.35rem">Voz</label>
+                        <label for="voz" style="margin-bottom:.35rem">@(ia.Ligada && ia.Estado == "pronta" ? "Voz reserva do navegador" : "Voz do navegador")</label>
                         <select id="voz" @onchange="e => TrocarVoz(e.Value?.ToString())">
                             @foreach (var v in vozes)
                             {
@@ -57,6 +91,8 @@
 
 @code {
     bool painel;
+    EstadoVozIA ia = new(false, "desligada", null, true, 0);
+    System.Threading.Timer? atualizarIA;
     List<VozNarrador> vozes = new();
     double velocidade = 1;
 
@@ -73,7 +109,27 @@
         {
             vozes = Show.ListarVozes();
             velocidade = Show.Velocidade;
+            ia = Show.VozIA;
+            // enquanto o painel está aberto, acompanha o download da voz IA
+            atualizarIA ??= new System.Threading.Timer(_ => InvokeAsync(() =>
+            {
+                if (!painel) return;
+                ia = Show.VozIA;
+                StateHasChanged();
+            }), null, 500, 500);
         }
+        else
+        {
+            atualizarIA?.Dispose();
+            atualizarIA = null;
+        }
+    }
+
+    void TrocarVozIA(bool ligar)
+    {
+        Show.DefinirVozIA(ligar);
+        ia = Show.VozIA;
+        if (ligar && ia.Estado == "pronta") Show.TestarVoz();
     }
 
     void TrocarVoz(string? nome)
@@ -95,5 +151,9 @@
 
     void AoMudar() => InvokeAsync(StateHasChanged);
 
-    public void Dispose() => Show.Mudou -= AoMudar;
+    public void Dispose()
+    {
+        Show.Mudou -= AoMudar;
+        atualizarIA?.Dispose();
+    }
 }

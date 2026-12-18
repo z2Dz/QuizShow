@@ -49,24 +49,28 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
         return await sb.Rpc<List<Categoria>>("listar_categorias", new Dictionary<string, object>()) ?? new();
     }
 
-    public async Task<string> CriarSalaAsync(int metaPontos, string apelido)
+    public async Task<string> CriarSalaAsync(int metaPontos, string apelido, string? avatar = null)
     {
         await GarantirLoginAsync();
-        return (await sb.Rpc<string>("criar_sala", new Dictionary<string, object>
+        var args = new Dictionary<string, object>
         {
             ["p_meta"] = metaPontos,
             ["p_nome"] = apelido.Trim(),
-        }))!;
+        };
+        if (avatar is not null) args["p_avatar"] = avatar;
+        return (await sb.Rpc<string>("criar_sala", args))!;
     }
 
-    public async Task<string> EntrarSalaAsync(string codigo, string apelido)
+    public async Task<string> EntrarSalaAsync(string codigo, string apelido, string? avatar = null)
     {
         await GarantirLoginAsync();
-        return (await sb.Rpc<string>("entrar_sala", new Dictionary<string, object>
+        var args = new Dictionary<string, object>
         {
             ["p_codigo"] = codigo.Trim().ToUpperInvariant(),
             ["p_nome"] = apelido.Trim(),
-        }))!;
+        };
+        if (avatar is not null) args["p_avatar"] = avatar;
+        return (await sb.Rpc<string>("entrar_sala", args))!;
     }
 
     // ---------- Dentro da sala ----------
@@ -128,12 +132,11 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
         Mudou?.Invoke();
     }
 
-    /// <summary>Vota no tema da rodada (dá para trocar até a rodada começar).</summary>
-    public async Task VotarTemaAsync(string tema)
+    /// <summary>Quem foi sorteado escolhe o tema; a rodada começa na hora.</summary>
+    public async Task EscolherTemaAsync(string tema)
     {
-        await sb.Rpc("votar_tema", new Dictionary<string, object> { ["p_sala"] = Sala!.Id, ["p_tema"] = tema });
-        await CarregarPlacarAsync();
-        Mudou?.Invoke();
+        await sb.Rpc("definir_tema", new Dictionary<string, object> { ["p_sala"] = Sala!.Id, ["p_tema"] = tema });
+        await RecarregarSalaAsync();
     }
 
     /// <summary>Busca a sala de novo (usado quando chega aviso do Realtime e como reserva, a cada poucos segundos).</summary>

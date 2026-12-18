@@ -1,7 +1,16 @@
 @using System.Globalization
+@inject GameService Game
 
-<span class="avatar @Classe" style="--cor:@Cor; --tam:@(Tamanho)px" title="@Nome">
-    @Inicial
+@{ var img = ImagemFinal; }
+<span class="avatar @Classe @(img is null ? "" : "com-imagem")" style="--cor:@Cor; --tam:@(Tamanho)px" title="@Nome">
+    @if (img is not null)
+    {
+        <img src="@Avatares.Url(img)" alt="" width="@Tamanho" height="@Tamanho" draggable="false" />
+    }
+    else
+    {
+        @Inicial
+    }
     @ChildContent
 </span>
 
@@ -11,6 +20,17 @@
     [Parameter] public int Tamanho { get; set; } = 40;
     [Parameter] public string? Classe { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Id da imagem. Sem valor: usa o avatar que o jogador escolheu (pelo placar). "" = só a inicial.</summary>
+    [Parameter] public string? Imagem { get; set; }
+
+    string? ImagemFinal
+    {
+        get
+        {
+            var id = Imagem ?? Game.Placar.FirstOrDefault(j => j.UserId == Id)?.Avatar;
+            return Avatares.Existe(id) ? id : null;
+        }
+    }
 
     static readonly string[] cores =
         ["#ff4f8b", "#3fa9ff", "#ffb020", "#2ee59d", "#b26bff", "#ff7a45", "#00c2d1", "#f05bff"];

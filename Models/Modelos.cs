@@ -23,6 +23,7 @@ public class Sala : BaseModel
     [Column("categorias")] public List<string> Categorias { get; set; } = new();
     [Column("resolvida")] public int Resolvida { get; set; } = -1;
     [Column("temas_opcoes")] public List<string> TemasOpcoes { get; set; } = new();
+    [Column("escolhe_tema")] public Guid? EscolheTema { get; set; }
 
     public int TotalRodadas => Modos.Count;
     public string ModoAtual => Rodada >= 0 && Rodada < Modos.Count ? Modos[Rodada] : "classica";
@@ -74,8 +75,23 @@ public class ItemPlacar
     [JsonPropertyName("respondeu")] public bool Respondeu { get; set; }
     [JsonPropertyName("vidas")] public int Vidas { get; set; }
     [JsonPropertyName("eliminado")] public bool Eliminado { get; set; }
-    /// <summary>Tema em que votou (só na abertura da rodada).</summary>
-    [JsonPropertyName("voto")] public string? Voto { get; set; }
+    [JsonPropertyName("avatar")] public string? Avatar { get; set; }
+}
+
+/// <summary>Imagens de avatar (wwwroot/img/avatares/&lt;id&gt;.webp).</summary>
+public static class Avatares
+{
+    public static readonly (string Id, string Nome)[] Todos =
+    [
+        ("burro", "Burro"), ("caramelo", "Caramelo"), ("melancia", "Melancia"), ("focinho", "Focinho"),
+        ("moai", "Moai"), ("moai-terno", "Moai de terno"), ("pinguim", "Pinguim"), ("gala", "Galã"),
+        ("ruivo", "Ruivo"), ("urso-charada", "Urso Charada"), ("urso-lutador", "Urso Lutador"),
+        ("urso-heroi", "Urso Herói"), ("urso-terno", "Urso de Terno"),
+        ("cavalo", "Cavalo"), ("gato-sabido", "Gato Sabido"), ("gato-relogio", "Gato Pontual"),
+    ];
+
+    public static bool Existe(string? id) => id is not null && Todos.Any(a => a.Id == id);
+    public static string Url(string id) => $"img/avatares/{id}.webp";
 }
 
 /// <summary>Resultado da função listar_categorias.</summary>
@@ -104,7 +120,7 @@ public static class ModosRodada
         new ModoRodada("simnao", "Sim ou Não", "👍",
             "Só duas opções e 10 segundos para responder."),
         new ModoRodada("relampago", "Relâmpago", "⚡",
-            "8 segundos. O primeiro a acertar leva 200; os outros que acertarem levam 50."),
+            "Quem acertar primeiro leva 200 e a pergunta acaba na hora. Os outros não pontuam!"),
         new ModoRodada("tudo_ou_nada", "Tudo ou nada", "💣",
             "Acertou: 150 + bônus. Errou ou não respondeu: perde 100."),
     }.ToDictionary(m => m.Id);

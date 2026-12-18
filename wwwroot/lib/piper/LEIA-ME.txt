@@ -1,0 +1,27 @@
+Voz IA do narrador (roda no navegador de cada jogador)
+======================================================
+
+Arquivos de terceiros copiados para cá sem alterações, exceto onde indicado:
+
+* piper-tts-web.js, piper-o91UDS6e.js, voices_static-D_OtJDHM.js
+  Pacote npm @mintplex-labs/piper-tts-web 1.0.5 (licença MIT)
+  https://github.com/Mintplex-Labs/piper-tts-web
+  Alteração: em piper-tts-web.js, import("onnxruntime-web/wasm") foi trocado por
+  import("./ort/ort.wasm.min.js") para usar a cópia local, sem bundler.
+
+* ort/ort.wasm.min.js, ort/ort-wasm-simd.wasm, ort/ort-wasm.wasm
+  Pacote npm onnxruntime-web 1.18.0 (licença MIT), Microsoft
+  https://github.com/microsoft/onnxruntime
+  Alteração: removida a linha "sourceMappingURL" (o .map não foi copiado).
+
+* piper_phonemize.wasm, piper_phonemize.data
+  Pacote npm @diffusionstudio/piper-wasm 1.0.0 (licença MIT)
+  Contém o espeak-ng compilado (licença GPL-3.0), usado para converter texto em fonemas.
+  Código-fonte: https://github.com/rhasspy/piper-phonemize e https://github.com/espeak-ng/espeak-ng
+
+* narrador-worker.js: escrito para este projeto.
+
+O modelo de voz (pt_BR-faber-medium, ~63 MB) NÃO fica aqui: é baixado do Hugging Face
+na primeira vez que o jogador liga a voz IA e guardado no próprio navegador.
+  https://huggingface.co/diffusionstudio/piper-voices (cópia de rhasspy/piper-voices)
+  Voz "faber": conjunto de dados com licença CC0 (https://github.com/NabuCasa/voice-datasets)

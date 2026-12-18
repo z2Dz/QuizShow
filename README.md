@@ -6,7 +6,7 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 
 1. Crie um projeto no [Supabase](https://supabase.com) (o plano grátis serve).
 2. Em **Authentication → Sign In / Providers**, ative **Anonymous sign-ins**.
-3. No **SQL Editor**, rode `supabase/schema.sql`, depois `supabase/seed.sql` e `supabase/seed_extra.sql`
+3. No **SQL Editor**, rode `supabase/schema.sql`, depois `supabase/seed.sql`, `supabase/seed_extra.sql` e `supabase/seed_temas.sql`
    (os dois seeds só uma vez; o schema pode ser rodado de novo sempre que mudar).
 4. Em **Project Settings → API**, copie a **Project URL** e a chave **anon public** para
    `wwwroot/appsettings.json`. Nunca coloque a chave `service_role` no app.
@@ -22,8 +22,9 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 - Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, vence quem tiver mais pontos.
 - Cada rodada tem um **modo**. A primeira é sempre Clássica, a última é sempre Pontos em dobro,
   e as do meio são sorteadas.
-- O **tema** de cada rodada é votado pelos jogadores na abertura da rodada (3 opções). O mais votado
-  vence; empate ou ninguém votou: sorteio entre as opções.
+- O **tema** de cada rodada é escolhido por um jogador sorteado (em rodízio: ninguém repete até
+  todos terem escolhido), entre 3 opções. Se ele não escolher em 15 s, o tema é sorteado.
+- A **ordem das opções** é embaralhada a cada pergunta.
 
 | Modo | Regra |
 |---|---|
@@ -32,7 +33,7 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 | 🦝 Roubo | cada um escolhe um alvo; quem acerta rouba 100 dele (sem escolha: do adversário com mais pontos) |
 | ❤️ Sobrevivência | 3 vidas; cada um escolhe um alvo e, se acertar, tira uma vida dele (sem escolha: do adversário vivo com mais pontos); quem perde todas é eliminado da rodada e perde 100; quem sobrevive ganha +100 |
 | 👍 Sim ou Não | perguntas de sim/não, 10 segundos |
-| ⚡ Relâmpago | 8 segundos; o primeiro a acertar leva 200, os outros que acertarem levam 50 |
+| ⚡ Relâmpago | só quem acertar primeiro pontua (200); a primeira resposta certa encerra a pergunta na hora |
 | 💣 Tudo ou nada | acerto vale 150 + bônus; errar ou não responder tira 100 |
 
 Ninguém fica com pontos negativos. As regras ficam em `resolver_pergunta`, no `schema.sql`.
@@ -55,6 +56,18 @@ Ninguém fica com pontos negativos. As regras ficam em `resolver_pergunta`, no `
 
 - **Narrador:** a cada pergunta o servidor reserva de 3 a 7 segundos de leitura (conforme o tamanho do texto). Nesse tempo o narrador lê a pergunta em voz alta (voz pt-BR do navegador) e só depois as opções aparecem e o cronômetro começa. Respostas enviadas antes disso são recusadas pelo servidor, então ninguém ganha vantagem.
 - **Sons:** gerados na hora com a Web Audio API (sem arquivos de áudio): cliques, entrada de jogador, abertura de rodada, tique-taque nos últimos 5 s, acerto, erro, roubo, perda de vida, bomba e vitória.
+- **Avatares:** clique na bolinha ao lado do apelido para escolher uma imagem (ou só a inicial).
+  Na 1ª visita um avatar é sorteado. As imagens ficam em `wwwroot/img/avatares/`; para adicionar outra,
+  coloque o `.webp` lá e inclua o nome em `Avatares.Todos` (`Models/Modelos.cs`).
+- **Apresentador:** um pinguim 2D original (SVG em `Components/Narrador.razor`, poses em `app.css`).
+  O bico acompanha o volume real da voz IA (ou simula a fala com a voz do navegador) e ele reage ao jogo:
+  apresenta a pergunta, pensa, fica nervoso nos últimos 5 s, comemora, se assusta e aplaude no fim.
+  Dá para escondê-lo no painel 🎙️.
+- **Voz IA (Faber):** voz neural Piper que roda no navegador de cada jogador, sem servidor nem conta.
+  Na 1ª vez baixa ~90 MB (o modelo de 63 MB vem do Hugging Face; o motor fica em `wwwroot/lib/piper`)
+  e depois funciona offline. Vem ligada no computador e desligada no celular; dá para trocar no painel 🎙️.
+  Enquanto carrega, ou se o aparelho não suportar, o jogo usa a voz do navegador. Licenças em
+  `wwwroot/lib/piper/LEIA-ME.txt`.
 - **Botões 🎙️ e 🔊** no topo ligam/desligam narrador e sons (a escolha fica salva no aparelho).
 - Navegadores só liberam áudio depois de um toque na página; se estiver bloqueado aparece o botão "Ativar som".
 - Confete, vibração no celular e placar animado. Quem usa "reduzir movimento" no sistema recebe as animações desligadas.

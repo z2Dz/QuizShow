@@ -151,8 +151,49 @@ window.show = (() => {
         try { localStorage.setItem(CHAVE_VELOCIDADE, String(velocidade)); } catch { }
     }
 
-    function falar(texto) {
+    // ------------------------------------------------ bico do apresentador
+    // A variável CSS --boca (0 a 1) abre o bico do pinguim. Com a voz IA ela segue o
+    // volume real do áudio; com a voz do navegador (que não expõe o áudio) é simulada.
+    const raiz = document.documentElement;
+    let bocaLoop = 0;
+    const definirBoca = v => raiz.style.setProperty('--boca', v.toFixed(3));
+
+    function iniciarBoca(analisador) {
+        const id = ++bocaLoop;
+        raiz.classList.add('narrando');
+        const dados = analisador ? new Uint8Array(analisador.fftSize) : null;
+        const t0 = performance.now();
+        let suave = 0;
+        (function quadro() {
+            if (id !== bocaLoop) return;
+            let alvo;
+            if (analisador) {
+                analisador.getByteTimeDomainData(dados);
+                let soma = 0;
+                for (const x of dados) { const d = (x - 128) / 128; soma += d * d; }
+                alvo = Math.min(1, Math.sqrt(soma / dados.length) * 5);
+            } else {
+                const t = (performance.now() - t0) / 1000;
+                alvo = Math.max(0, Math.min(1, .4 + .5 * Math.sin(t * 16) + .2 * Math.sin(t * 5.3)));
+            }
+            suave += (alvo - suave) * .45;
+            definirBoca(suave);
+            requestAnimationFrame(quadro);
+        })();
+    }
+
+    function pararBoca() {
+        bocaLoop++;
+        raiz.classList.remove('narrando');
+        definirBoca(0);
+    }
+
+    // Voz do próprio navegador (reserva quando a voz IA não está pronta)
+    let falaNavegador = 0;
+    function falarNavegador(texto) {
+        if (!temFala) return;
         speechSynthesis.cancel();
+        const minha = ++falaNavegador;
         // Frases curtas soam mais naturais (pausas nos pontos) e evitam o corte de falas
         // longas de algumas vozes online do Chrome.
         const frases = texto.match(/[^.!?…]+[.!?…]*/g) || [texto];
@@ -163,22 +204,144 @@ window.show = (() => {
             if (voz) u.voice = voz;
             u.rate = velocidade;
             u.pitch = 1;
+            u.onstart = () => { if (minha === falaNavegador) iniciarBoca(null); };
+            u.onend = u.onerror = () => { if (minha === falaNavegador && !speechSynthesis.speaking) pararBoca(); };
             speechSynthesis.speak(u);
         }
     }
 
+    // ------------------------------------------------- voz IA (Piper, no navegador)
+    // Voz neural que roda no aparelho de cada jogador, sem servidor nem conta.
+    // Na 1ª vez baixa ~90 MB (modelo do Hugging Face + motor em lib/piper) e guarda no navegador.
+    const CHAVE_IA = 'quizshow.vozIA';
+    const VOZ_IA = 'pt_BR-faber-medium';
+    const ia = { ligada: false, estado: 'desligada', erro: null, worker: null, pendentes: new Map(), seq: 0, arquivos: new Map() };
+    const suportaIA = () => 'Worker' in window && typeof WebAssembly === 'object' && !!navigator.storage?.getDirectory;
+    {
+        const salvo = localStorage.getItem(CHAVE_IA);
+        // Padrão: ligada no computador, desligada no celular (por causa do download)
+        ia.ligada = salvo === null ? !matchMedia('(pointer: coarse)').matches : salvo === '1';
+    }
+
+    function prepararIA() {
+        if (ia.worker || ia.estado === 'pronta') return;
+        if (!suportaIA()) { ia.estado = 'indisponivel'; return; }
+        const url = p => new URL('lib/piper/' + p, document.baseURI).href;
+        try {
+            ia.worker = new Worker(url('narrador-worker.js'), { type: 'module' });
+        } catch (e) {
+            ia.estado = 'erro'; ia.erro = String(e?.message || e); return;
+        }
+        ia.estado = 'baixando';
+        ia.worker.onmessage = ({ data }) => {
+            if (data.tipo === 'progresso') ia.arquivos.set(data.url, data);
+            else if (data.tipo === 'pronta') ia.estado = 'pronta';
+            else if (data.tipo === 'erro') falhaIA(data.mensagem);
+            else if (data.tipo === 'audio' || data.tipo === 'falhou') {
+                const resolver = ia.pendentes.get(data.id);
+                ia.pendentes.delete(data.id);
+                resolver?.(data.tipo === 'audio' ? data.wav : null);
+            }
+        };
+        ia.worker.onerror = e => falhaIA(e.message || 'erro no worker');
+        ia.worker.postMessage({
+            tipo: 'preparar', voz: VOZ_IA,
+            caminhos: { onnxWasm: url('ort/'), piperData: url('piper_phonemize.data'), piperWasm: url('piper_phonemize.wasm') },
+        });
+    }
+
+    function falhaIA(mensagem) {
+        console.warn('Voz IA indisponível:', mensagem);
+        ia.estado = 'erro'; ia.erro = mensagem;
+        ia.worker?.terminate(); ia.worker = null;
+        ia.pendentes.forEach(r => r(null)); ia.pendentes.clear();
+    }
+
+    const sintetizar = texto => new Promise(resolve => {
+        const id = ++ia.seq;
+        ia.pendentes.set(id, resolve);
+        ia.worker.postMessage({ tipo: 'falar', id, texto });
+    });
+
+    let falaAtual = 0, audioAtual = null;
+
+    function pararAudio() {
+        if (audioAtual) { audioAtual.pause(); audioAtual = null; }
+    }
+
+    async function falarIA(texto) {
+        const minha = ++falaAtual;
+        pararAudio();
+        const wav = await sintetizar(texto);
+        if (minha !== falaAtual) return;              // já veio outra fala (ou calar)
+        if (!wav) { falarNavegador(texto); return; }  // deu errado: usa a voz do navegador
+        const a = new Audio(URL.createObjectURL(wav));
+        a.playbackRate = velocidade;
+        a.preservesPitch = true;
+        // passa o áudio por um medidor de volume para o bico acompanhar a fala
+        let medidor = null;
+        const c = audio();
+        if (c && c.state === 'running') {
+            try {
+                const fonte = c.createMediaElementSource(a);
+                medidor = c.createAnalyser();
+                medidor.fftSize = 1024;
+                fonte.connect(medidor);
+                medidor.connect(c.destination);
+            } catch { medidor = null; }
+        }
+        a.onplay = () => iniciarBoca(medidor);
+        a.onpause = () => { if (audioAtual === a || !audioAtual) pararBoca(); };
+        a.onended = () => { pararBoca(); URL.revokeObjectURL(a.src); };
+        audioAtual = a;
+        a.play().catch(() => { });
+    }
+
+    function falar(texto) {
+        if (ia.ligada && ia.estado === 'pronta') {
+            falaNavegador++;
+            if (temFala) speechSynthesis.cancel();
+            falarIA(texto);
+        } else {
+            if (ia.ligada) prepararIA();
+            falarNavegador(texto);
+        }
+    }
+
+    function vozIA() {
+        let baixado = 0, total = 0;
+        ia.arquivos.forEach(a => { baixado += a.loaded || 0; total += a.total || 0; });
+        return {
+            ligada: ia.ligada, estado: ia.estado, erro: ia.erro, suportada: suportaIA(),
+            progresso: total > 0 ? Math.min(1, baixado / total) : 0,
+        };
+    }
+
+    function definirVozIA(ligar) {
+        ia.ligada = !!ligar;
+        try { localStorage.setItem(CHAVE_IA, ia.ligada ? '1' : '0'); } catch { }
+        if (ia.ligada) prepararIA();
+        else { falaAtual++; pararAudio(); }
+    }
+
+    // Quem já usa a voz IA começa a carregá-la logo, sem atrapalhar a abertura do app
+    if (ia.ligada) setTimeout(prepararIA, 4000);
+
     function narrar(texto) {
-        if (!prefs.narrador || !texto || !temFala) return;
+        if (!prefs.narrador || !texto) return;
         try { falar(texto); } catch { /* sem narrador */ }
     }
 
     function testarVoz() {
-        if (!temFala) return;
         try { falar('Olá! Eu sou o narrador do QuizShow. Preparados para a próxima pergunta?'); } catch { }
     }
 
     function calar() {
-        try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch { }
+        falaAtual++;
+        falaNavegador++;
+        pararAudio();
+        pararBoca();
+        try { if (temFala) speechSynthesis.cancel(); } catch { }
     }
 
     // ------------------------------------------- liberar áudio (regra dos navegadores)
@@ -295,5 +458,5 @@ window.show = (() => {
         if (!prefs.narrador) calar();
     }
 
-    return { tocar, narrar, calar, vozes, definirVoz, definirVelocidade, testarVoz, velocidade: () => velocidade, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
+    return { tocar, narrar, calar, vozes, definirVoz, vozIA, definirVozIA, definirVelocidade, testarVoz, velocidade: () => velocidade, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
 })();
