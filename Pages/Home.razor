@@ -1,0 +1,164 @@
+@page "/"
+@inject GameService Game
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>QuizShow · quiz ao vivo com os amigos</PageTitle>
+
+@if (!Game.Configurado)
+{
+    <div class="cartao">
+        <h1>Falta configurar o Supabase</h1>
+        <p class="dica">
+            Abra <code>wwwroot/appsettings.json</code> e coloque a <b>Project URL</b> e a chave
+            <b>anon public</b> do seu projeto (Supabase → Project Settings → API).
+            Depois rode <code>supabase/schema.sql</code>, <code>supabase/seed.sql</code> e <code>supabase/seed_extra.sql</code> no SQL Editor.
+        </p>
+    </div>
+}
+else
+{
+    <div class="cartao">
+        <h1 class="titulo">Quem sabe mais <span class="texto-brilho">ganha o show!</span></h1>
+        <p class="dica">Crie uma sala, chame os amigos pelo código e disputem rodadas cheias de reviravoltas.</p>
+        <div class="vitrine" aria-label="Modos de rodada">
+            <span>🦝 Roubo</span><span>❤️ Sobrevivência</span><span>⚡ Relâmpago</span><span>💣 Tudo ou nada</span><span>👍 Sim ou Não</span><span>💰 Dobro</span>
+        </div>
+
+        <label class="rotulo" for="apelido">Seu apelido</label>
+        <div class="apelido">
+            <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Tamanho="52" />
+            <input id="apelido" class="campo" maxlength="20" placeholder="Como vão te chamar no show?"
+                   autocomplete="nickname" @bind="apelido" @bind:event="oninput" />
+        </div>
+
+        <div class="segmentos @(criar ? "" : "direita")" role="tablist">
+            <span class="indicador" aria-hidden="true"></span>
+            <button class="segmento @(criar ? "ativo" : "")" role="tab" aria-selected="@criar" @onclick="() => criar = true">✨ Criar sala</button>
+            <button class="segmento @(!criar ? "ativo" : "")" role="tab" aria-selected="@(!criar)" @onclick="() => criar = false">🎟️ Entrar com código</button>
+        </div>
+
+        @if (criar)
+        {
+            @if (categorias is null)
+            {
+                <p class="dica">Preparando o palco<span class="esperando"><i></i><i></i><i></i></span></p>
+            }
+            else if (categorias.Count == 0)
+            {
+                <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/seed.sql</code> e <code>supabase/seed_extra.sql</code> no Supabase.</p>
+            }
+            else
+            {
+                <label class="rotulo">Meta de pontos</label>
+                <div class="metas">
+                    @foreach (var m in Metas.Opcoes)
+                    {
+                        <button class="meta @(m.Pontos == meta ? "ativa" : "")" @onclick="() => meta = m.Pontos" aria-pressed="@(m.Pontos == meta)">
+                            <span class="icone">@(m.Rodadas switch { 3 => "⚡", 5 => "🔥", _ => "🏆" })</span>
+                            <strong>@m.Pontos pts</strong>
+                            <small>@m.Rodadas rodadas · partida @m.Duracao</small>
+                        </button>
+                    }
+                </div>
+                <p class="dica" style="margin-top:.9rem">Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, ganha quem tiver mais pontos.</p>
+                <button class="botao" disabled="@(ocupado || !ApelidoOk)" @onclick="Criar">
+                    @(ocupado ? "Abrindo as cortinas…" : "🎬 Criar sala")
+                </button>
+            }
+        }
+        else
+        {
+            <label class="rotulo" for="codigo">Código da sala</label>
+            <input id="codigo" class="campo codigo" maxlength="5" placeholder="•••••" autocomplete="off"
+                   @bind="codigo" @bind:event="oninput" @onkeyup="EnterParaEntrar" />
+            <button class="botao" disabled="@(ocupado || !ApelidoOk || codigo.Trim().Length != 5)" @onclick="Entrar">
+                @(ocupado ? "Entrando…" : "🎟️ Entrar no show")
+            </button>
+        }
+
+        @if (apelido.Length == 0 && erro is null && categorias is { Count: > 0 })
+        {
+            <p class="dica" style="margin-top:.8rem; text-align:center">Digite um apelido para continuar.</p>
+        }
+        @if (erro is not null)
+        {
+            <p class="erro">@erro</p>
+        }
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "codigo")] public string? CodigoDoLink { get; set; }
+
+    string apelido = "";
+    string codigo = "";
+    int meta = 2000;
+    List<Categoria>? categorias;
+    bool criar = true;
+    bool ocupado;
+    string? erro;
+
+    bool ApelidoOk => apelido.Trim().Length is >= 1 and <= 20;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Game.Configurado) return;
+
+        try { apelido = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.apelido") ?? ""; }
+        catch { /* sem localStorage: segue sem apelido salvo */ }
+
+        if (!string.IsNullOrWhiteSpace(CodigoDoLink))
+        {
+            criar = false;
+            codigo = CodigoDoLink.Trim().ToUpperInvariant();
+        }
+
+        try
+        {
+            categorias = await Game.ListarCategoriasAsync();
+        }
+        catch (Exception ex)
+        {
+            categorias = new();
+            erro = GameService.Mensagem(ex);
+        }
+    }
+
+    Task Criar() => Executar(async () =>
+    {
+        var c = await Game.CriarSalaAsync(meta, apelido);
+        Nav.NavigateTo($"sala/{c}");
+    });
+
+    Task Entrar() => Executar(async () =>
+    {
+        var c = await Game.EntrarSalaAsync(codigo, apelido);
+        Nav.NavigateTo($"sala/{c}");
+    });
+
+    async Task EnterParaEntrar(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !ocupado && ApelidoOk && codigo.Trim().Length == 5)
+            await Entrar();
+    }
+
+    async Task Executar(Func<Task> acao)
+    {
+        ocupado = true;
+        erro = null;
+        try
+        {
+            try { await JS.InvokeVoidAsync("localStorage.setItem", "quizshow.apelido", apelido.Trim()); } catch { }
+            await acao();
+        }
+        catch (Exception ex)
+        {
+            erro = GameService.Mensagem(ex);
+        }
+        finally
+        {
+            ocupado = false;
+        }
+    }
+}

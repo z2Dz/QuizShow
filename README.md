@@ -1,0 +1,88 @@
+# QuizShow
+
+Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
+
+## Como configurar
+
+1. Crie um projeto no [Supabase](https://supabase.com) (o plano grátis serve).
+2. Em **Authentication → Sign In / Providers**, ative **Anonymous sign-ins**.
+3. No **SQL Editor**, rode `supabase/schema.sql`, depois `supabase/seed.sql` e `supabase/seed_extra.sql`
+   (os dois seeds só uma vez; o schema pode ser rodado de novo sempre que mudar).
+4. Em **Project Settings → API**, copie a **Project URL** e a chave **anon public** para
+   `wwwroot/appsettings.json`. Nunca coloque a chave `service_role` no app.
+5. Rode o app:
+
+   ```powershell
+   dotnet watch
+   ```
+
+## Regras do jogo
+
+- O host escolhe a **meta**: 1000 pts (3 rodadas), 2000 (5) ou 3000 (7). Cada rodada tem 5 perguntas.
+- Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, vence quem tiver mais pontos.
+- Cada rodada tem um **tema** e um **modo**. A primeira é sempre Clássica, a última é sempre
+  Pontos em dobro, e as do meio são sorteadas:
+
+| Modo | Regra |
+|---|---|
+| 🎯 Clássica | 100 por acerto + até 50 de bônus por rapidez |
+| 💰 Pontos em dobro | tudo vale o dobro |
+| 🦝 Roubo | quem acerta rouba 100 do adversário com mais pontos |
+| ❤️ Sobrevivência | 3 vidas; quem acerta tira uma vida do adversário vivo com mais pontos; quem perde todas é eliminado da rodada e perde 100; quem sobrevive ganha +100 |
+| 👍 Sim ou Não | perguntas de sim/não, 10 segundos |
+| ⚡ Relâmpago | 8 segundos; o primeiro a acertar leva 200, os outros que acertarem levam 50 |
+| 💣 Tudo ou nada | acerto vale 150 + bônus; errar ou não responder tira 100 |
+
+Ninguém fica com pontos negativos. As regras ficam em `resolver_pergunta`, no `schema.sql`.
+
+## Como funciona
+
+- **Login anônimo:** cada aparelho vira um usuário. A sessão fica no `localStorage`.
+- **Regras no banco:** criar e entrar em sala, avançar, responder e calcular pontos são
+  funções SQL (`security definer`). O cliente nunca lê a tabela `perguntas`, e a resposta
+  certa só é revelada quando o tempo acaba ou quando todos já responderam.
+- **Tempo real:** o Supabase Realtime avisa quando a sala ou os jogadores mudam. Se o
+  WebSocket falhar, a tela recarrega a sala a cada 4 s.
+- **Pontuação:** calculada só quando cada pergunta termina, na ordem em que as respostas
+  chegaram (assim os roubos e as vidas seguem quem respondeu primeiro). Até lá, o placar não
+  denuncia quem acertou.
+- **Host:** só quem criou a sala avança. Se o host sumir, qualquer jogador pode avançar
+  15 s depois do fim da pergunta.
+
+## Som, narrador e efeitos
+
+- **Narrador:** a cada pergunta o servidor reserva de 3 a 7 segundos de leitura (conforme o tamanho do texto). Nesse tempo o narrador lê a pergunta em voz alta (voz pt-BR do navegador) e só depois as opções aparecem e o cronômetro começa. Respostas enviadas antes disso são recusadas pelo servidor, então ninguém ganha vantagem.
+- **Sons:** gerados na hora com a Web Audio API (sem arquivos de áudio): cliques, entrada de jogador, abertura de rodada, tique-taque nos últimos 5 s, acerto, erro, roubo, perda de vida, bomba e vitória.
+- **Botões 🎙️ e 🔊** no topo ligam/desligam narrador e sons (a escolha fica salva no aparelho).
+- Navegadores só liberam áudio depois de um toque na página; se estiver bloqueado aparece o botão "Ativar som".
+- Confete, vibração no celular e placar animado. Quem usa "reduzir movimento" no sistema recebe as animações desligadas.
+
+## Adicionar perguntas
+
+Use o **Table Editor** do Supabase (tabela `perguntas`) ou importe um CSV. O `tipo` é `multipla`
+(de 2 a 4 opções) ou `simnao` (opções `Sim` e `Não`). Cada tema precisa de pelo menos 5 perguntas de
+um tipo para ser sorteado numa rodada.
+`resposta_correta` é o índice da opção certa, começando em 0. As perguntas podem ter de 2 a 4
+opções e de 5 a 60 segundos.
+
+## Publicar
+
+### GitHub Pages (automático)
+
+O arquivo `.github/workflows/pages.yml` publica o site a cada push na branch `main`.
+
+1. Crie um repositório no GitHub e envie o projeto para a branch `main`.
+2. No repositório: **Settings → Pages → Source: GitHub Actions**.
+3. Acompanhe na aba **Actions**. O endereço fica `https://SEU-USUARIO.github.io/NOME-DO-REPO/`.
+
+O site descobre sozinho a subpasta do repositório; não precisa mudar o `<base href>`.
+
+### Outra hospedagem
+
+```powershell
+dotnet publish -c Release
+```
+
+Suba a pasta `bin/Release/net11.0/publish/wwwroot` para qualquer hospedagem estática com HTTPS
+(Netlify, Cloudflare Pages, Azure Static Web Apps). O arquivo `_redirects` já cuida das rotas no
+Netlify e no Cloudflare Pages.

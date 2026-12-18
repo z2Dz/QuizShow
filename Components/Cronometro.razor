@@ -1,0 +1,23 @@
+@using System.Globalization
+
+<div class="cronometro-anel @(Restante <= 5 ? "urgente" : "")" role="timer" aria-label="@Math.Ceiling(Restante) segundos">
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="trilha" cx="50" cy="50" r="@Raio" />
+        <circle class="progresso" cx="50" cy="50" r="@Raio"
+                style="stroke-dasharray:@Fmt(Circunferencia); stroke-dashoffset:@Fmt(Deslocamento)" />
+    </svg>
+    <span>@Math.Ceiling(Restante)</span>
+</div>
+
+@code {
+    [Parameter] public double Restante { get; set; }
+    [Parameter] public int Total { get; set; } = 15;
+
+    const double Raio = 44;
+    static readonly double Circunferencia = 2 * Math.PI * Raio;
+
+    double Fracao => Total > 0 ? Math.Clamp(Restante / Total, 0, 1) : 0;
+    double Deslocamento => Circunferencia * (1 - Fracao);
+
+    static string Fmt(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+}

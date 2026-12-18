@@ -1,0 +1,226 @@
+using System.Text.RegularExpressions;
+using QuizShow.Models;
+using Supabase.Realtime.PostgresChanges;
+using static Supabase.Realtime.PostgresChanges.PostgresChangesOptions;
+
+namespace QuizShow.Services;
+
+/// <summary>
+/// Estado do jogo no cliente. Toda regra (pontos, tempo, quem pode avançar)
+/// roda no Supabase, nas funções de supabase/schema.sql. Aqui só chamamos
+/// essas funções e ouvimos as mudanças em tempo real.
+/// </summary>
+public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogger<GameService> log)
+{
+    bool logado;
+    bool realtimeConectado;
+    Supabase.Realtime.RealtimeChannel? canal;
+
+    public bool Configurado => config.Valido;
+    public Sala? Sala { get; private set; }
+    public PerguntaAtual? Pergunta { get; private set; }
+    public List<ItemPlacar> Placar { get; private set; } = new();
+
+    /// <summary>Diferença entre o relógio do servidor e o do aparelho.</summary>
+    public TimeSpan DiferencaRelogio { get; private set; }
+    public DateTimeOffset AgoraServidor => DateTimeOffset.UtcNow + DiferencaRelogio;
+
+    public Guid? MeuId => Guid.TryParse(sb.Auth.CurrentUser?.Id, out var id) ? id : null;
+    public bool SouHost => Sala is not null && Sala.HostId == MeuId;
+
+    public event Action? Mudou;
+
+    // ---------- Login ----------
+
+    public async Task GarantirLoginAsync()
+    {
+        if (logado) return;
+        await sb.InitializeAsync();
+        if (sb.Auth.CurrentSession is null)
+            await sb.Auth.SignInAnonymously();
+        logado = true;
+    }
+
+    // ---------- Antes de entrar na sala ----------
+
+    public async Task<List<Categoria>> ListarCategoriasAsync()
+    {
+        await GarantirLoginAsync();
+        return await sb.Rpc<List<Categoria>>("listar_categorias", new Dictionary<string, object>()) ?? new();
+    }
+
+    public async Task<string> CriarSalaAsync(int metaPontos, string apelido)
+    {
+        await GarantirLoginAsync();
+        return (await sb.Rpc<string>("criar_sala", new Dictionary<string, object>
+        {
+            ["p_meta"] = metaPontos,
+            ["p_nome"] = apelido.Trim(),
+        }))!;
+    }
+
+    public async Task<string> EntrarSalaAsync(string codigo, string apelido)
+    {
+        await GarantirLoginAsync();
+        return (await sb.Rpc<string>("entrar_sala", new Dictionary<string, object>
+        {
+            ["p_codigo"] = codigo.Trim().ToUpperInvariant(),
+            ["p_nome"] = apelido.Trim(),
+        }))!;
+    }
+
+    // ---------- Dentro da sala ----------
+
+    /// <summary>Abre a sala e começa a ouvir mudanças. Retorna false se o jogador não faz parte dela.</summary>
+    public async Task<bool> AbrirSalaAsync(string codigo)
+    {
+        await GarantirLoginAsync();
+        await SairDaSalaAsync();
+
+        codigo = codigo.Trim().ToUpperInvariant();
+        var sala = await sb.From<Sala>().Where(s => s.Codigo == codigo).Single()
+                   ?? throw new InvalidOperationException("Sala não encontrada.");
+
+        Sala = sala;
+        await CarregarPlacarAsync();
+        if (!Placar.Any(j => j.UserId == MeuId))
+        {
+            Sala = null;
+            Placar = new();
+            return false;
+        }
+
+        if (sala.Estado == EstadoSala.Pergunta)
+            await CarregarPerguntaAsync();
+
+        await AssinarRealtimeAsync(sala.Id);
+        Mudou?.Invoke();
+        return true;
+    }
+
+    public async Task SairDaSalaAsync()
+    {
+        if (canal is not null)
+        {
+            try { canal.Unsubscribe(); } catch (Exception ex) { log.LogWarning(ex, "Erro ao sair do canal"); }
+            canal = null;
+        }
+        Sala = null;
+        Pergunta = null;
+        Placar = new();
+    }
+
+    public Task AvancarAsync() =>
+        sb.Rpc("proxima_pergunta", new Dictionary<string, object> { ["p_sala"] = Sala!.Id });
+
+    public async Task ResponderAsync(int opcao)
+    {
+        await sb.Rpc("responder", new Dictionary<string, object>
+        {
+            ["p_sala"] = Sala!.Id,
+            ["p_opcao"] = opcao,
+        });
+        await CarregarPerguntaAsync();
+        await CarregarPlacarAsync();
+        Mudou?.Invoke();
+    }
+
+    /// <summary>Busca a sala de novo (usado quando chega aviso do Realtime e como reserva, a cada poucos segundos).</summary>
+    public async Task RecarregarSalaAsync()
+    {
+        if (Sala is null) return;
+        var id = Sala.Id;
+        var nova = await sb.From<Sala>().Where(s => s.Id == id).Single();
+        if (nova is null || Sala?.Id != id) return;
+
+        var mudouRodada = nova.Estado != Sala.Estado || nova.Indice != Sala.Indice || nova.Rodada != Sala.Rodada
+                          || nova.PerguntaFim != Sala.PerguntaFim || nova.Resolvida != Sala.Resolvida;
+        Sala = nova;
+
+        if (mudouRodada)
+        {
+            if (nova.Estado == EstadoSala.Pergunta) await CarregarPerguntaAsync();
+            else Pergunta = null;
+        }
+        await CarregarPlacarAsync();
+        Mudou?.Invoke();
+    }
+
+    /// <summary>Chamado quando o tempo acaba, para receber a resposta correta e o placar novo.</summary>
+    public async Task AtualizarRodadaAsync()
+    {
+        await CarregarPerguntaAsync();
+        await CarregarPlacarAsync();
+        Mudou?.Invoke();
+    }
+
+    public double SegundosRestantes =>
+        Pergunta is null ? 0 : Math.Max(0, (Pergunta.Fim - AgoraServidor).TotalSeconds);
+
+    async Task CarregarPerguntaAsync()
+    {
+        if (Sala is null) return;
+        var r = await sb.Rpc<List<PerguntaAtual>>("pergunta_atual",
+            new Dictionary<string, object> { ["p_sala"] = Sala.Id });
+        Pergunta = r?.FirstOrDefault();
+        if (Pergunta is not null)
+            DiferencaRelogio = Pergunta.Agora - DateTimeOffset.UtcNow;
+    }
+
+    async Task CarregarPlacarAsync()
+    {
+        if (Sala is null) return;
+        Placar = await sb.Rpc<List<ItemPlacar>>("placar",
+            new Dictionary<string, object> { ["p_sala"] = Sala.Id }) ?? new();
+    }
+
+    async Task AssinarRealtimeAsync(Guid salaId)
+    {
+        try
+        {
+            if (!realtimeConectado)
+            {
+                await sb.Realtime.ConnectAsync();
+                realtimeConectado = true;
+            }
+            // Garante que o Realtime use o token do jogador (a RLS vale também para os avisos).
+            if (sb.Auth.CurrentSession?.AccessToken is { } token)
+                sb.Realtime.SetAuth(token);
+
+            canal = sb.Realtime.Channel($"sala-{salaId}");
+            canal.OnPostgresChange((_, _) => _ = AoMudarAsync(), ListenType.All,
+                new PostgresChangesFilter { Schema = "public", Table = "salas", Filter = $"id=eq.{salaId}" });
+            canal.OnPostgresChange((_, _) => _ = AoMudarAsync(), ListenType.All,
+                new PostgresChangesFilter { Schema = "public", Table = "jogadores", Filter = $"sala_id=eq.{salaId}" });
+            await canal.Subscribe();
+        }
+        catch (Exception ex)
+        {
+            // Sem Realtime o jogo continua funcionando pela recarga periódica da tela da sala.
+            log.LogWarning(ex, "Não foi possível assinar o Realtime");
+        }
+    }
+
+    async Task AoMudarAsync()
+    {
+        try { await RecarregarSalaAsync(); }
+        catch (Exception ex) { log.LogWarning(ex, "Erro ao atualizar a sala"); }
+    }
+
+    // ---------- Utilidades ----------
+
+    /// <summary>Extrai a mensagem amigável que as funções SQL mandam com "raise exception".</summary>
+    public static string Mensagem(Exception ex)
+    {
+        if (ex is HttpRequestException) return "Sem conexão com o servidor. Verifique sua internet.";
+        var m = Regex.Match(ex.Message, "\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        return m.Success ? Regex.Unescape(m.Groups[1].Value) : ex.Message;
+    }
+}
+
+public sealed record SupabaseConfig(string Url, string AnonKey)
+{
+    public bool Valido =>
+        Uri.TryCreate(Url, UriKind.Absolute, out _) && !Url.Contains("SEU-PROJETO") &&
+        !string.IsNullOrWhiteSpace(AnonKey) && !AnonKey.Contains("SUA-CHAVE");
+}

@@ -1,0 +1,29 @@
+@using System.Globalization
+
+<span class="avatar @Classe" style="--cor:@Cor; --tam:@(Tamanho)px" title="@Nome">
+    @Inicial
+    @ChildContent
+</span>
+
+@code {
+    [Parameter, EditorRequired] public Guid Id { get; set; }
+    [Parameter, EditorRequired] public string Nome { get; set; } = "";
+    [Parameter] public int Tamanho { get; set; } = 40;
+    [Parameter] public string? Classe { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    static readonly string[] cores =
+        ["#ff4f8b", "#3fa9ff", "#ffb020", "#2ee59d", "#b26bff", "#ff7a45", "#00c2d1", "#f05bff"];
+
+    // A mesma pessoa tem sempre a mesma cor, em todos os aparelhos
+    string Cor => cores[Id.ToByteArray().Aggregate(0, (a, b) => a + b) % cores.Length];
+
+    string Inicial
+    {
+        get
+        {
+            var nome = Nome.Trim();
+            return nome.Length == 0 ? "?" : StringInfo.GetNextTextElement(nome).ToUpperInvariant();
+        }
+    }
+}

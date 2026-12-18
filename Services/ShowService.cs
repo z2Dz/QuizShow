@@ -1,0 +1,78 @@
+using Microsoft.JSInterop;
+
+namespace QuizShow.Services;
+
+/// <summary>
+/// Sons, narrador e efeitos visuais (implementados em wwwroot/js/show.js).
+/// As preferências (som e narrador ligados/desligados) ficam no localStorage.
+/// </summary>
+public sealed class ShowService(IJSRuntime js)
+{
+    const string ChaveSom = "quizshow.som";
+    const string ChaveNarrador = "quizshow.narrador";
+    bool carregado;
+
+    public bool Som { get; private set; } = true;
+    public bool Narrador { get; private set; } = true;
+    public event Action? Mudou;
+
+    // No Blazor WebAssembly as chamadas JS podem ser síncronas (mais rápido para efeitos).
+    IJSInProcessRuntime JsSync => (IJSInProcessRuntime)js;
+
+    public void Carregar()
+    {
+        if (carregado) return;
+        carregado = true;
+        try
+        {
+            Som = JsSync.Invoke<string?>("localStorage.getItem", ChaveSom) != "0";
+            Narrador = JsSync.Invoke<string?>("localStorage.getItem", ChaveNarrador) != "0";
+        }
+        catch { /* sem localStorage: fica tudo ligado */ }
+        Aplicar();
+    }
+
+    public void AlternarSom()
+    {
+        Som = !Som;
+        Salvar(ChaveSom, Som);
+        Aplicar();
+        if (Som) Tocar("entrou");
+    }
+
+    public void AlternarNarrador()
+    {
+        Narrador = !Narrador;
+        Salvar(ChaveNarrador, Narrador);
+        Aplicar();
+        if (Narrador) Narrar("Narrador ligado!");
+    }
+
+    public void Tocar(string som) => Chamar("show.tocar", som);
+    public void Narrar(string texto) => Chamar("show.narrar", texto);
+    public void Calar() => Chamar("show.calar");
+    public void Confete(int quantidade = 140) => Chamar("show.confete", quantidade);
+    public void Vibrar(int ms) => Chamar("show.vibrar", ms);
+    public void AnimarPlacar() => Chamar("show.flip", ".placar");
+    public void AvisarSeSomBloqueado() => Chamar("show.avisarSeBloqueado");
+
+    public async Task<bool> CompartilharAsync(string titulo, string texto, string url)
+    {
+        try { return await js.InvokeAsync<bool>("show.compartilhar", titulo, texto, url); }
+        catch { return false; }
+    }
+
+    void Aplicar()
+    {
+        Chamar("show.configurar", Som, Narrador);
+        Mudou?.Invoke();
+    }
+
+    void Salvar(string chave, bool valor) => Chamar("localStorage.setItem", chave, valor ? "1" : "0");
+
+    void Chamar(string funcao, params object?[] args)
+    {
+        try { JsSync.InvokeVoid(funcao, args); }
+        catch { /* efeito é enfeite: nunca pode derrubar o jogo */ }
+    }
+}

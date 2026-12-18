@@ -1,0 +1,33 @@
+﻿@inherits LayoutComponentBase
+@implements IDisposable
+@inject ShowService Show
+
+<div class="palco">
+    <div class="holofotes" aria-hidden="true"><span></span><span></span><span></span></div>
+
+    <header class="topo">
+        <a href="" class="logo"><span class="marca">?</span><span>Quiz<b>Show</b></span></a>
+        <div class="controles">
+            <button class="controle @(Show.Narrador ? "" : "desligado")" @onclick="Show.AlternarNarrador"
+                    title="@(Show.Narrador ? "Desligar narrador" : "Ligar narrador")" aria-pressed="@Show.Narrador">🎙️</button>
+            <button class="controle @(Show.Som ? "" : "desligado")" @onclick="Show.AlternarSom"
+                    title="@(Show.Som ? "Desligar sons" : "Ligar sons")" aria-pressed="@Show.Som">@(Show.Som ? "🔊" : "🔈")</button>
+        </div>
+    </header>
+
+    <main class="conteudo">
+        @Body
+    </main>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Show.Carregar();
+        Show.Mudou += AoMudar;
+    }
+
+    void AoMudar() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Show.Mudou -= AoMudar;
+}

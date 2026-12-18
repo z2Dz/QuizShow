@@ -1,0 +1,24 @@
+{
+  "name": "QuizShow",
+  "short_name": "QuizShow",
+  "id": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "lang": "pt-BR",
+  "description": "Quiz ao vivo com os amigos",
+  "background_color": "#1a0b3d",
+  "theme_color": "#1a0b3d",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    },
+    {
+      "src": "icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    }
+  ]
+}

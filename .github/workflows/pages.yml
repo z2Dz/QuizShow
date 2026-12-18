@@ -1,0 +1,52 @@
+# Publica o QuizShow no GitHub Pages a cada push na branch main.
+# No GitHub: Settings → Pages → Source: "GitHub Actions".
+name: Publicar no GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Publicar
+        run: dotnet publish QuizShow.csproj -c Release -o saida
+
+      - name: Ajustar para o GitHub Pages
+        run: |
+          # Abrir /sala/CODIGO direto (ou recarregar a página) cai no 404.html, que é o próprio app
+          # (com a base fixa, para o navegador já buscar os arquivos no lugar certo)
+          sed 's|<head>|<head>\n    <base href="/${{ github.event.repository.name }}/" />|' saida/wwwroot/index.html > saida/wwwroot/404.html
+          # Não deixar o Jekyll esconder a pasta _framework
+          touch saida/wwwroot/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: saida/wwwroot
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

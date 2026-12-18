@@ -1,0 +1,567 @@
+@page "/sala/{Codigo}"
+@implements IAsyncDisposable
+@inject GameService Game
+@inject ShowService Show
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>Sala @Codigo.ToUpperInvariant() · QuizShow</PageTitle>
+
+@if (erro is not null && Game.Sala is null)
+{
+    <div class="cartao centro">
+        <div class="trofeu">😵</div>
+        <h1>Ops!</h1>
+        <p class="erro">@erro</p>
+        <a class="botao" href="">Voltar ao início</a>
+    </div>
+}
+else if (Game.Sala is not { } sala)
+{
+    <div class="cartao centro"><p class="dica">Entrando no estúdio<span class="esperando"><i></i><i></i><i></i></span></p></div>
+}
+else if (sala.Estado == EstadoSala.Lobby)
+{
+    <div class="cartao centro">
+        <p class="rotulo">Código da sala</p>
+        <div class="codigo-tiles" aria-label="Código @sala.Codigo">
+            @foreach (var (letra, i) in sala.Codigo.Select((c, i) => (c, i)))
+            {
+                <span style="--i:@i">@letra</span>
+            }
+        </div>
+        <div class="chips">
+            <span class="chip ouro">🎯 Meta @sala.MetaPontos pts</span>
+            <span class="chip">🎬 @sala.TotalRodadas rodadas × @sala.PorRodada perguntas</span>
+            <span class="chip">🎲 Temas e modos surpresa</span>
+        </div>
+        <div class="botoes-lado">
+            <button class="botao secundario" @onclick="Convidar">@(copiado ? "✅ Link copiado!" : "📨 Convidar amigos")</button>
+        </div>
+
+        <p class="rotulo" style="margin-top:1.6rem">No palco (@Game.Placar.Count/12)</p>
+        <div class="grade-jogadores">
+            @foreach (var j in Game.Placar)
+            {
+                <div class="cartao-jogador @(j.UserId == Game.MeuId ? "eu" : "")" @key="j.UserId">
+                    <Avatar Id="j.UserId" Nome="@j.Nome" Tamanho="58">
+                        @if (j.UserId == sala.HostId) { <span class="coroa">👑</span> }
+                    </Avatar>
+                    <span class="nome">@j.Nome</span>
+                    <span class="tag">@(j.UserId == Game.MeuId ? "você" : j.UserId == sala.HostId ? "host" : "pronto!")</span>
+                </div>
+            }
+            @if (Game.Placar.Count < 3)
+            {
+                <div class="cartao-jogador vazio">esperando<br />jogadores…</div>
+            }
+        </div>
+
+        @if (Game.SouHost)
+        {
+            <button class="botao" disabled="@ocupado" @onclick="Avancar">🚀 Começar o show</button>
+            @if (Game.Placar.Count < 2)
+            {
+                <p class="dica" style="margin-top:.7rem">Dá para jogar sozinho, mas com amigos os roubos e as vidas ficam bem mais divertidos.</p>
+            }
+        }
+        else
+        {
+            <p class="status">Esperando o host começar<span class="esperando"><i></i><i></i><i></i></span></p>
+        }
+        @if (erro is not null) { <p class="erro">@erro</p> }
+    </div>
+}
+else if (sala.Estado == EstadoSala.Rodada)
+{
+    var modo = ModosRodada.Obter(sala.ModoAtual);
+    <div class="cartao abertura" @key="sala.Rodada">
+        <div class="numero">RODADA <b>@(sala.Rodada + 1)</b> de @sala.TotalRodadas</div>
+        <div class="medalhao" aria-hidden="true">@modo.Icone</div>
+        <h1 class="nome-modo texto-brilho">@modo.Nome</h1>
+        <div class="chips">
+            <span class="chip ouro">📚 @sala.TemaAtual</span>
+            <span class="chip">🎯 Meta @sala.MetaPontos</span>
+        </div>
+        <p class="regra-modo">@modo.Regra</p>
+
+        <PlacarLista Itens="Game.Placar" MeuId="Game.MeuId" Meta="sala.MetaPontos" />
+
+        @if (Game.SouHost)
+        {
+            <button class="botao" disabled="@ocupado" @onclick="Avancar">▶ Começar a rodada</button>
+        }
+        else if (HostDemorando(sala.PerguntaFim))
+        {
+            <p class="status">O host está demorando…</p>
+            <button class="botao secundario" disabled="@ocupado" @onclick="Avancar">Começar mesmo assim</button>
+        }
+        else
+        {
+            <p class="status">Prepare-se<span class="esperando"><i></i><i></i><i></i></span></p>
+        }
+        @if (erro is not null) { <p class="erro">@erro</p> }
+    </div>
+}
+else if (sala.Estado == EstadoSala.Pergunta && Game.Pergunta is { } p)
+{
+    var modo = ModosRodada.Obter(p.Modo);
+    var lendo = Lendo(p);
+    var restante = Game.SegundosRestantes;
+    var eu = Game.Placar.FirstOrDefault(j => j.UserId == Game.MeuId);
+    var eliminado = eu?.Eliminado == true;
+    var aptos = Game.Placar.Count(j => !j.Eliminado);
+    var respondidos = Game.Placar.Count(j => j.Respondeu);
+    var duas = p.Opcoes.Length == 2;
+
+    <div class="cartao" @key="p.Indice">
+        <div class="cabecalho-pergunta">
+            <div class="chips">
+                <span class="chip ouro">@modo.Icone @modo.Nome</span>
+                <span class="chip">📚 @p.Categoria</span>
+            </div>
+            <div class="pontos-rodada" title="Pergunta @p.NumeroNaRodada de @p.PorRodada · rodada @(p.Rodada + 1) de @p.TotalRodadas">
+                @for (var i = 1; i <= p.PorRodada; i++)
+                {
+                    <i class="@(i < p.NumeroNaRodada ? "feita" : i == p.NumeroNaRodada ? "atual" : "")"></i>
+                }
+            </div>
+        </div>
+
+        <div class="quadro-pergunta">
+            <h2 class="enunciado" aria-live="polite">@p.Texto</h2>
+            @if (!p.Revelada && !lendo)
+            {
+                <Cronometro Restante="restante" Total="p.TempoSegundos" />
+            }
+        </div>
+
+        @if (lendo)
+        {
+            var falta = Math.Max(0, (p.Inicio - Game.AgoraServidor).TotalSeconds);
+            var lido = leituraTotal > 0 ? Math.Clamp(1 - falta / leituraTotal, 0, 1) * 100 : 100;
+            <div class="narrador">
+                <span class="ondas" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                @(Show.Narrador ? "O narrador está lendo a pergunta…" : "Leia com atenção…")
+            </div>
+            <div class="barra-leitura"><span style="width:@(lido.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></span></div>
+            <div class="opcoes @(duas ? "duas" : "")" aria-hidden="true">
+                @for (var i = 0; i < p.Opcoes.Length; i++) { <div class="fantasma"></div> }
+            </div>
+        }
+        else
+        {
+            <div class="opcoes @(duas ? "duas" : "") @(p.MinhaOpcao is not null && !p.Revelada ? "travada" : "")">
+                @for (var i = 0; i < p.Opcoes.Length; i++)
+                {
+                    var idx = i;
+                    <button class="opcao cor@(CorDaOpcao(p, idx)) @ClasseOpcao(p, idx)" style="--i:@idx"
+                            disabled="@(eliminado || p.MinhaOpcao is not null || p.Revelada || restante <= 0 || ocupado)"
+                            @onclick="() => Responder(idx)">
+                        @if (duas)
+                        {
+                            <span class="emoji">@(idx == 0 ? "👍" : "👎")</span>
+                        }
+                        <span class="letra">@((char)('A' + idx))</span>
+                        <span>@p.Opcoes[idx]</span>
+                    </button>
+                }
+            </div>
+        }
+
+        @if (p.Revelada)
+        {
+            var pts = p.MeusPontos ?? 0;
+            <div class="resultado @(p.Acertei ? "acertou" : p.MinhaOpcao is null && pts == 0 ? "neutro" : "errou")">
+                <span class="frase">@FraseResultado(p)</span>
+                @if (pts != 0)
+                {
+                    <span class="delta @(pts > 0 ? "mais" : "menos")">@(pts > 0 ? $"+{pts}" : $"{pts}") pontos</span>
+                }
+            </div>
+
+            @if (p.Eventos.Length > 0)
+            {
+                <ul class="eventos">
+                    @foreach (var (e, i) in p.Eventos.Select((e, i) => (e, i)))
+                    {
+                        <li style="--i:@i">@e</li>
+                    }
+                </ul>
+            }
+
+            <PlacarLista Itens="Game.Placar" MeuId="Game.MeuId" Meta="sala.MetaPontos"
+                         MostrarVidas="@(p.Modo == "vidas")" Antes="pontosAntes" />
+
+            @if (Game.SouHost)
+            {
+                <button class="botao" disabled="@ocupado" @onclick="Avancar">@TextoAvancar(p)</button>
+            }
+            else if (HostDemorando(p.Fim))
+            {
+                <p class="status">O host está demorando…</p>
+                <button class="botao secundario" disabled="@ocupado" @onclick="Avancar">Avançar mesmo assim</button>
+            }
+            else
+            {
+                <p class="status">Esperando o host<span class="esperando"><i></i><i></i><i></i></span></p>
+            }
+        }
+        else
+        {
+            <div class="respondentes" aria-label="Quem já respondeu">
+                @foreach (var j in Game.Placar)
+                {
+                    <Avatar Id="j.UserId" Nome="@j.Nome" Tamanho="34" Classe="@(j.Eliminado ? "fora" : j.Respondeu ? "ok" : "")">
+                        @if (j.Respondeu) { <span class="selo">✓</span> }
+                    </Avatar>
+                }
+            </div>
+            <p class="status">
+                @if (eliminado)
+                {
+                    <text>💀 Você foi eliminado nesta rodada. Na próxima, volta com 3 vidas!</text>
+                }
+                else if (lendo)
+                {
+                    <text>As opções aparecem em instantes…</text>
+                }
+                else if (p.MinhaOpcao is not null)
+                {
+                    <text>🔒 Resposta travada! @respondidos de @aptos já responderam.</text>
+                }
+                else if (restante <= 0)
+                {
+                    <text>⏰ Tempo esgotado! Revelando…</text>
+                }
+                else if (p.Modo == "vidas" && eu is not null)
+                {
+                    <text>Suas vidas: @string.Concat(Enumerable.Repeat("❤️", Math.Max(0, eu.Vidas)))</text>
+                }
+                else
+                {
+                    <text>@respondidos de @aptos já responderam</text>
+                }
+            </p>
+        }
+
+        @if (erro is not null) { <p class="erro">@erro</p> }
+    </div>
+}
+else if (sala.Estado == EstadoSala.Fim)
+{
+    var vencedor = Game.Placar.FirstOrDefault();
+    <div class="cartao">
+        <div class="trofeu" aria-hidden="true">🏆</div>
+        @if (vencedor is not null)
+        {
+            <div class="vencedor">
+                <Avatar Id="vencedor.UserId" Nome="@vencedor.Nome" Tamanho="72" />
+                <span class="nome-vencedor texto-brilho">@vencedor.Nome venceu!</span>
+                <small>
+                    @vencedor.Pontos pontos ·
+                    @(vencedor.Pontos >= sala.MetaPontos ? $"bateu a meta de {sala.MetaPontos}" : "ninguém bateu a meta: venceu quem tinha mais pontos")
+                </small>
+            </div>
+        }
+        <div class="podio">
+            @foreach (var (j, pos) in Game.Placar.Take(3).Select((j, i) => (j, i)))
+            {
+                <div class="degrau d@(pos + 1)">
+                    <Avatar Id="j.UserId" Nome="@j.Nome" Tamanho="@(pos == 0 ? 56 : 46)" />
+                    <span class="nome">@j.Nome</span>
+                    <div class="bloco">
+                        <span class="lugar">@(pos + 1)º</span>
+                        <small>@j.Pontos pts</small>
+                    </div>
+                </div>
+            }
+        </div>
+        <PlacarLista Itens="Game.Placar" MeuId="Game.MeuId" Meta="sala.MetaPontos" />
+        <a class="botao" href="">🔁 Jogar de novo</a>
+    </div>
+}
+else
+{
+    <div class="cartao centro"><p class="dica">Carregando<span class="esperando"><i></i><i></i><i></i></span></p></div>
+}
+
+@code {
+    [Parameter] public string Codigo { get; set; } = "";
+
+    bool ocupado;
+    bool copiado;
+    string? erro;
+    CancellationTokenSource? cts;
+    DateTime ultimaRevelacao = DateTime.MinValue;
+    DateTime ultimaSincronizacao = DateTime.UtcNow;
+
+    // O que já foi mostrado/tocado, para os efeitos dispararem uma vez só
+    bool primeiraLeitura = true;
+    string? vistoEstado;
+    int vistoRodada = -99, vistoIndice = -99, vistoRevelada = -99, vistoJogadores = -1, ultimoTique = -1;
+    bool opcoesVistas;
+    double leituraTotal = 1;
+    Dictionary<Guid, int>? pontosAntes;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Game.Configurado)
+        {
+            Nav.NavigateTo("");
+            return;
+        }
+        Game.Mudou -= AoMudar;
+        Game.Mudou += AoMudar;
+        erro = null;
+        try
+        {
+            if (!await Game.AbrirSalaAsync(Codigo))
+            {
+                // Ainda não está na sala: volta para a tela inicial com o código preenchido.
+                Nav.NavigateTo($"?codigo={Uri.EscapeDataString(Codigo.ToUpperInvariant())}");
+                return;
+            }
+            IniciarRelogio();
+        }
+        catch (Exception ex)
+        {
+            erro = GameService.Mensagem(ex);
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) Show.AvisarSeSomBloqueado();
+        Show.AnimarPlacar();
+    }
+
+    void IniciarRelogio()
+    {
+        cts?.Cancel();
+        cts = new CancellationTokenSource();
+        _ = RelogioAsync(cts.Token);
+    }
+
+    /// <summary>
+    /// A cada 200 ms: atualiza cronômetro e efeitos, busca a resposta quando o tempo acaba e,
+    /// como reserva caso o Realtime falhe, recarrega a sala a cada 4 segundos.
+    /// </summary>
+    async Task RelogioAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                try
+                {
+                    var p = Game.Pergunta;
+                    if (Game.Sala?.Estado == EstadoSala.Pergunta && p is { Revelada: false }
+                        && Game.SegundosRestantes <= 0
+                        && DateTime.UtcNow - ultimaRevelacao > TimeSpan.FromSeconds(1))
+                    {
+                        ultimaRevelacao = DateTime.UtcNow;
+                        await Game.AtualizarRodadaAsync();
+                    }
+                    else if (DateTime.UtcNow - ultimaSincronizacao > TimeSpan.FromSeconds(4))
+                    {
+                        ultimaSincronizacao = DateTime.UtcNow;
+                        await Game.RecarregarSalaAsync();
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Falha de rede passageira: tenta de novo no próximo ciclo.
+                }
+                Reagir();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    void AoMudar() => _ = InvokeAsync(() => { Reagir(); StateHasChanged(); });
+
+    bool Lendo(PerguntaAtual p) => !p.Revelada && Game.AgoraServidor < p.Inicio;
+
+    /// <summary>Dispara sons, narração e confete quando o jogo muda de momento.</summary>
+    void Reagir()
+    {
+        var s = Game.Sala;
+        if (s is null) return;
+        var p = s.Estado == EstadoSala.Pergunta ? Game.Pergunta : null;
+
+        if (primeiraLeitura)
+        {
+            // Ao abrir/recarregar a página não repete efeitos do que já aconteceu.
+            primeiraLeitura = false;
+            vistoEstado = s.Estado;
+            vistoRodada = s.Rodada;
+            vistoJogadores = Game.Placar.Count;
+            if (p is not null)
+            {
+                vistoIndice = p.Indice;
+                vistoRevelada = p.Revelada ? p.Indice : -99;
+                opcoesVistas = !Lendo(p);
+                leituraTotal = Math.Max(1, (p.Inicio - Game.AgoraServidor).TotalSeconds);
+                pontosAntes = Game.Placar.ToDictionary(j => j.UserId, j => j.Pontos);
+            }
+            return;
+        }
+
+        // Alguém entrou no lobby
+        if (s.Estado == EstadoSala.Lobby && Game.Placar.Count > vistoJogadores)
+            Show.Tocar("entrou");
+        vistoJogadores = Game.Placar.Count;
+
+        // Abertura de rodada
+        if (s.Estado == EstadoSala.Rodada && (vistoEstado != EstadoSala.Rodada || vistoRodada != s.Rodada))
+        {
+            var modo = ModosRodada.Obter(s.ModoAtual);
+            Show.Tocar("rodada");
+            Show.Narrar($"Rodada {s.Rodada + 1}! {modo.Nome}. Tema: {s.TemaAtual}. {modo.Regra}");
+        }
+
+        // Fim de jogo
+        if (s.Estado == EstadoSala.Fim && vistoEstado != EstadoSala.Fim)
+        {
+            Show.Tocar("vitoria");
+            Show.Confete(220);
+            if (Game.Placar.FirstOrDefault() is { } v)
+                Show.Narrar($"Fim de jogo! {v.Nome} venceu com {v.Pontos} pontos!");
+        }
+
+        if (p is not null)
+        {
+            // Pergunta nova: narrador lê enquanto as opções não aparecem
+            if (p.Indice != vistoIndice)
+            {
+                vistoIndice = p.Indice;
+                opcoesVistas = false;
+                ultimoTique = -1;
+                pontosAntes = Game.Placar.ToDictionary(j => j.UserId, j => j.Pontos);
+                leituraTotal = Math.Max(1, (p.Inicio - Game.AgoraServidor).TotalSeconds);
+                Show.Tocar("whoosh");
+                if (Lendo(p)) Show.Narrar(p.Texto);
+            }
+
+            // As opções acabaram de aparecer
+            if (!opcoesVistas && !Lendo(p))
+            {
+                opcoesVistas = true;
+                if (!p.Revelada) Show.Tocar("opcoes");
+            }
+
+            // Tique-taque nos últimos 5 segundos
+            if (!p.Revelada && opcoesVistas)
+            {
+                var seg = (int)Math.Ceiling(Game.SegundosRestantes);
+                if (seg is > 0 and <= 5 && seg != ultimoTique)
+                {
+                    ultimoTique = seg;
+                    Show.Tocar(seg <= 3 ? "tiqueUrgente" : "tique");
+                }
+            }
+
+            // Revelação
+            if (p.Revelada && vistoRevelada != p.Indice)
+            {
+                vistoRevelada = p.Indice;
+                Show.Calar();
+                if (p.Acertei) { Show.Tocar("certo"); Show.Confete(); Show.Vibrar(60); }
+                else if (p.MinhaOpcao is null) Show.Tocar("tempoEsgotado");
+                else { Show.Tocar("errado"); Show.Vibrar(250); }
+
+                var eventos = string.Join(" ", p.Eventos);
+                if (eventos.Contains("🦝")) _ = TocarDepois("roubo", 650);
+                if (eventos.Contains("💀") || eventos.Contains("💔")) _ = TocarDepois("vida", 800);
+                if (eventos.Contains("💣")) _ = TocarDepois("bomba", 700);
+
+                if (p.RespostaCorreta is int certa && certa < p.Opcoes.Length)
+                    Show.Narrar($"A resposta certa é: {p.Opcoes[certa]}!");
+            }
+        }
+
+        vistoEstado = s.Estado;
+        vistoRodada = s.Rodada;
+    }
+
+    async Task TocarDepois(string som, int ms)
+    {
+        await Task.Delay(ms);
+        Show.Tocar(som);
+    }
+
+    async Task Responder(int opcao)
+    {
+        Show.Tocar("trava");
+        await Executar(() => Game.ResponderAsync(opcao));
+    }
+
+    async Task Avancar() => await Executar(async () =>
+    {
+        await Game.AvancarAsync();
+        await Game.RecarregarSalaAsync();
+    });
+
+    async Task Executar(Func<Task> acao)
+    {
+        ocupado = true;
+        erro = null;
+        try { await acao(); }
+        catch (Exception ex) { erro = GameService.Mensagem(ex); Show.Tocar("errado"); }
+        finally { ocupado = false; }
+    }
+
+    async Task Convidar()
+    {
+        var link = Nav.ToAbsoluteUri($"?codigo={Game.Sala!.Codigo}").ToString();
+        if (await Show.CompartilharAsync("QuizShow", $"Bora jogar? Sala {Game.Sala.Codigo}", link)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", link);
+            copiado = true;
+        }
+        catch
+        {
+            erro = $"Não deu para copiar. Envie este link: {link}";
+        }
+    }
+
+    bool HostDemorando(DateTimeOffset? referencia) =>
+        referencia is not null && Game.AgoraServidor > referencia.Value.AddSeconds(15);
+
+    static string FraseResultado(PerguntaAtual p)
+    {
+        if (p.Acertei) return "Acertou! 🎉";
+        if (p.MinhaOpcao is null) return "Tempo esgotado ⏰";
+        return "Errou! 😬";
+    }
+
+    static string TextoAvancar(PerguntaAtual p) =>
+        p.FimDeJogo ? "🏆 Ver o resultado final" : p.UltimaDaRodada ? "🎬 Próxima rodada" : "▶ Próxima pergunta";
+
+    // Sim fica verde e Não fica rosa; nas demais, uma cor por opção
+    static int CorDaOpcao(PerguntaAtual p, int idx) =>
+        p.Opcoes.Length == 2 ? (idx == 0 ? 3 : 0) : idx % 4;
+
+    static string ClasseOpcao(PerguntaAtual p, int idx)
+    {
+        if (p.Revelada)
+        {
+            if (idx == p.RespostaCorreta) return "certa";
+            if (idx == p.MinhaOpcao) return "errada";
+            return "apagada";
+        }
+        return idx == p.MinhaOpcao ? "escolhida" : "";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Game.Mudou -= AoMudar;
+        cts?.Cancel();
+        Show.Calar();
+        await Game.SairDaSalaAsync();
+    }
+}
