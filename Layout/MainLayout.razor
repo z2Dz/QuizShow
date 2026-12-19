@@ -14,16 +14,24 @@
     <div class="holofotes" aria-hidden="true"><span></span><span></span><span></span></div>
 
     <header class="topo">
-        <a href="" class="logo"><span class="marca">?</span><span>Quiz<b>Show</b></span></a>
+        <a href="" class="logo"><img class="logo-dados" src="img/logo.webp" alt="" width="46" height="46" /><span>Quiz<b>Show</b></span></a>
         <div class="controles">
+            <a class="controle conta" href="conta" title="Minha conta">
+                @if (Avatares.Existe(Show.Avatar)) { <img src="@Avatares.Url(Show.Avatar!)" alt="" width="44" height="44" /> }
+                else { <Icone Nome="usuario" /> }
+            </a>
             <button class="controle @(Show.Narrador ? "" : "desligado")" @onclick="AbrirPainel"
-                    title="Narrador" aria-expanded="@painel"><Icone Nome="microfone" /></button>
-            <button class="controle @(Show.Som ? "" : "desligado")" @onclick="Show.AlternarSom"
+                    title="Narrador e som" aria-expanded="@painel"><span class="so-pc"><Icone Nome="microfone" /></span><span class="so-celular"><Icone Nome="engrenagem" /></span></button>
+            <button class="controle so-pc @(Show.Som ? "" : "desligado")" @onclick="Show.AlternarSom"
                     title="@(Show.Som ? "Desligar sons" : "Ligar sons")" aria-pressed="@Show.Som"><Icone Nome="@(Show.Som ? "som" : "mudo")" /></button>
 
             @if (painel)
             {
-                <div class="painel-voz" role="dialog" aria-label="Narrador">
+                <div class="painel-voz" role="dialog" aria-label="Narrador e som">
+                    <label class="so-celular">
+                        <span><Icone Nome="som" /> Sons do jogo</span>
+                        <input type="checkbox" checked="@Show.Som" @onchange="_ => Show.AlternarSom()" />
+                    </label>
                     <label>
                         Narrador
                         <input type="checkbox" checked="@Show.Narrador" @onchange="_ => Show.AlternarNarrador()" />

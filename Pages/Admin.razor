@@ -1,0 +1,333 @@
+@page "/admin"
+@implements IDisposable
+@inject ContaService Conta
+@inject GameService Game
+@inject IJSRuntime JS
+
+<PageTitle>Admin · QuizShow</PageTitle>
+
+<div class="tela-admin @(Atual is null ? "" : "assistindo")">
+    @if (!Game.Configurado)
+    {
+        <div class="cartao"><p class="dica">Falta configurar o Supabase (veja a tela inicial).</p></div>
+    }
+    else if (permitido is null)
+    {
+        <div class="cartao centro"><p class="dica">Abrindo o painel<span class="esperando"><i></i><i></i><i></i></span></p></div>
+    }
+    else if (permitido == false)
+    {
+        <div class="cartao vazio-bloco">
+            <Icone Nome="escudo" />
+            <h1>Só para admins</h1>
+            <p>Entre com uma conta de admin. Para virar admin, veja o README.</p>
+            @if (erro is not null) { <p class="erro">@erro</p> }
+            <a class="botao primario" href="conta">Ir para meu perfil</a>
+        </div>
+    }
+    else
+    {
+        <div class="pagina-topo so-lista">
+            <a href="conta" class="folha-icone" aria-label="Voltar ao perfil"><Icone Nome="voltar" /></a>
+            <h1>Painel do admin</h1>
+            <span class="ao-vivo-selo" title="Atualiza a cada 2 segundos"><i></i> ao vivo</span>
+        </div>
+
+        @if (resumo is { } r)
+        {
+            <div class="numeros admin-numeros so-lista">
+                <div class="ouro"><b>@r.SalasAoVivo</b><small>salas ao vivo</small></div>
+                <div class="ouro"><b>@r.JogandoAgora</b><small>jogando agora</small></div>
+                <div><b>@r.PartidasHoje</b><small>partidas hoje</small></div>
+                <div><b>@r.JogadoresHoje</b><small>jogadores hoje</small></div>
+                <div><b>@r.Contas</b><small>contas criadas</small></div>
+                <div><b>@r.PartidasTotal</b><small>partidas no total</small></div>
+            </div>
+        }
+        @if (erro is not null) { <p class="erro">@erro</p> }
+
+        <div class="admin-corpo">
+            @* ---------- lista de salas ---------- *@
+            <section class="admin-salas so-lista">
+                <div class="trilho" role="tablist" aria-label="Quais salas mostrar">
+                    <button role="tab" class="@(!todas ? "ativo" : "")" aria-selected="@(!todas ? "true" : "false")" @onclick="() => Filtrar(false)">Ao vivo</button>
+                    <button role="tab" class="@(todas ? "ativo" : "")" aria-selected="@(todas ? "true" : "false")" @onclick="() => Filtrar(true)">Todas</button>
+                </div>
+                @if (salas.Count == 0)
+                {
+                    <div class="vazio-bloco">
+                        <Icone Nome="olho" />
+                        <p>@(todas ? "Ainda não há salas." : "Nenhuma partida rolando agora.")</p>
+                    </div>
+                }
+                <ul>
+                    @foreach (var s in salas)
+                    {
+                        var vivo = s.AoVivo == true;
+                        <li @key="s.Id">
+                            <button class="admin-sala @(s.Id == selecionada ? "ativa" : "") @(vivo ? "" : "parada")" aria-pressed="@(s.Id == selecionada ? "true" : "false")" @onclick="() => Assistir(s.Id)">
+                                <span class="linha1">
+                                    <b class="codigo">@s.Codigo</b>
+                                    @EtiquetaEstado(s)
+                                    <span class="quantos"><Icone Nome="usuario" /> @s.Jogadores</span>
+                                </span>
+                                <span class="linha2">
+                                    @ModosVitoria.Obter(s.Vitoria).Nome
+                                    @if (s.Estado is "rodada" or "pergunta") { <text> · rodada @(s.Rodada + 1) de @s.TotalRodadas · @ModosRodada.Obter(s.Modo).Nome</text> }
+                                    @if (s.Itens == true) { <text> · com itens</text> }
+                                </span>
+                                <small>@string.Join(", ", s.Nomes)</small>
+                                @if (s.Lider is not null && s.LiderPontos > 0) { <small class="lider"><Icone Nome="coroa" /> @s.Lider lidera com @s.LiderPontos pts</small> }
+                            </button>
+                        </li>
+                    }
+                </ul>
+            </section>
+
+            @* ---------- sala assistida ---------- *@
+            <section class="admin-assistir @(Atual is null ? "nenhuma" : "")">
+                @if (Atual is not { } sala)
+                {
+                    <div class="painel-bloco vazio-bloco">
+                        <Icone Nome="olho" />
+                        <p>Escolha uma sala para assistir.</p>
+                    </div>
+                }
+                else
+                {
+                    <div class="assistir-topo">
+                        <button class="folha-icone so-celular" aria-label="Voltar às salas" @onclick="Fechar"><Icone Nome="voltar" /></button>
+                        <div>
+                            <h2>Sala <b>@sala.Codigo</b> @EtiquetaEstado(sala)</h2>
+                            <small>
+                                @ModosVitoria.Obter(sala.Vitoria).Nome
+                                @if (sala.Estado is "rodada" or "pergunta") { <text> · rodada @(sala.Rodada + 1) de @sala.TotalRodadas</text> }
+                                · criada por @(sala.Host ?? "?") às @sala.CriadaEm.ToLocalTime().ToString("HH:mm")
+                            </small>
+                        </div>
+                    </div>
+
+                    @if (pergunta is { } p)
+                    {
+                        var agora = DateTimeOffset.UtcNow + (p.Agora - recebidaEm);
+                        var lendo = agora < p.Inicio;
+                        var falta = Math.Max(0, (p.Fim - agora).TotalSeconds);
+                        var total = Math.Max(1, (p.Fim - p.Inicio).TotalSeconds);
+                        var resta = p.Revelada == true ? 0 : lendo ? 100 : Math.Min(100, falta / total * 100);
+                        <div class="painel-bloco assistir-pergunta">
+                            <div class="linha-pergunta">
+                                <span><Icone Nome="@ModosRodada.Obter(p.Modo).Icone" /> @ModosRodada.Obter(p.Modo).Nome · @p.Categoria · @p.NumeroNaRodada de @p.PorRodada</span>
+                                <b class="tempo-admin">@(p.Revelada == true ? "revelada" : lendo ? "narrador lendo" : $"{Math.Ceiling(falta)} s")</b>
+                            </div>
+                            <div class="barra-tempo" aria-hidden="true"><span style="width:@(resta.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></span></div>
+                            <h3>@p.Texto</h3>
+                            <ol class="opcoes-admin">
+                                @for (var i = 0; i < p.Opcoes.Length; i++)
+                                {
+                                    var idx = i;
+                                    var quem = jogadores.Where(j => j.Opcao == idx).ToList();
+                                    <li class="@(idx == p.Correta ? "certa" : "")">
+                                        <span class="letra">@((char)('A' + idx))</span>
+                                        <span class="texto">@p.Opcoes[idx] @if (idx == p.Correta) { <Icone Nome="check" Rotulo="Resposta certa" /> }</span>
+                                        <span class="quem">@foreach (var j in quem) { <Avatar @key="j.UserId" Id="j.UserId" Nome="@j.Nome" Imagem="@(j.Avatar ?? "")" Tamanho="26" /> }</span>
+                                    </li>
+                                }
+                            </ol>
+                            @if (p.Sabotagens.Length > 0)
+                            {
+                                <ul class="sabotagens admin-sab">
+                                    @foreach (var sab in p.Sabotagens)
+                                    {
+                                        var partes = sab.Split('|');
+                                        var item = Itens.Obter(partes[0]);
+                                        <li><Icone Nome="@item.Icone" /> <span><b>@partes[1]</b> @item.Verbo <b>@(partes.Length > 2 ? partes[2] : "")</b></span></li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="painel-bloco"><p class="dica">@(sala.Estado switch { "lobby" => "Na sala de espera. A partida começa quando o host quiser.", "rodada" => "Sorteando quem escolhe o tema da rodada.", "fim" => "A partida terminou.", _ => "Carregando a pergunta…" })</p></div>
+                    }
+
+                    <div class="assistir-dupla">
+                        <div class="painel-bloco">
+                            <h3>Jogadores</h3>
+                            <ol class="admin-jogadores">
+                                @for (var k = 0; k < jogadores.Count; k++)
+                                {
+                                    var j = jogadores[k];
+                                    <li class="@(j.Fora == true ? "fora" : "")" @key="j.UserId">
+                                        <span class="pos">@(k + 1)</span>
+                                        <Avatar Id="j.UserId" Nome="@j.Nome" Imagem="@(j.Avatar ?? "")" Tamanho="38" />
+                                        <span class="quem-e">
+                                            <strong>@j.Nome @if (j.Host == true) { <Icone Nome="coroa" Rotulo="Criou a sala" /> }</strong>
+                                            <small>
+                                                @(j.Conta == true ? "com conta" : "convidado")
+                                                @if (j.Fora == true) { <text> · fora do jogo</text> }
+                                                else if (sala.Vitoria == "ultimo") { <text> · @j.Vidas @(j.Vidas == 1 ? "vida" : "vidas")</text> }
+                                            </small>
+                                        </span>
+                                        @if (sala.Itens == true && (j.Turbo == true || j.Itens is { Length: > 0 }))
+                                        {
+                                            <span class="itens-admin">
+                                                @if (j.Turbo == true) { <span class="turbo" role="img" aria-label="Turbo ligado" data-dica-nome="Turbo ligado" data-dica="O próximo acerto de @j.Nome vale o dobro."><Icone Nome="foguete" /></span> }
+                                                @foreach (var it in (j.Itens ?? []).Select(Itens.Obter)) { <span role="img" aria-label="@it.Nome" data-dica-nome="@it.Nome" data-dica="@it.Descricao"><Icone Nome="@it.Icone" /></span> }
+                                            </span>
+                                        }
+                                        @if (j.Opcao is int op)
+                                        {
+                                            <span class="resp @(j.Acertou == true ? "certa" : "errada")" title="@(j.Acertou == true ? "Acertou" : "Errou")">
+                                                <Icone Nome="@(j.Acertou == true ? "check" : "x")" /> @((char)('A' + op))
+                                                @if (j.TempoMs is int ms) { <small>@((ms / 1000.0).ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR"))) s</small> }
+                                            </span>
+                                        }
+                                        <b class="pts">@j.Pontos</b>
+                                    </li>
+                                }
+                            </ol>
+                        </div>
+
+                        @if (eventos.Count > 0)
+                        {
+                            <div class="painel-bloco">
+                                <h3>O que aconteceu</h3>
+                                <ul class="eventos-admin">
+                                    @foreach (var e in eventos)
+                                    {
+                                        <li><small>@e.CriadaEm.ToLocalTime().ToString("HH:mm:ss")</small> <span>@e.Texto</span></li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+        </div>
+    }
+</div>
+
+@code {
+    bool? permitido;
+    bool todas;
+    string? erro;
+    AdminResumo? resumo;
+    List<AdminSala> salas = new();
+    Guid? selecionada;
+    AdminPergunta? pergunta;
+    DateTimeOffset recebidaEm = DateTimeOffset.UtcNow;
+    List<AdminJogador> jogadores = new();
+    List<AdminEvento> eventos = new();
+    CancellationTokenSource? cts;
+    int voltas;
+
+    AdminSala? Atual => salas.FirstOrDefault(s => s.Id == selecionada);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Game.Configurado) return;
+        try
+        {
+            var perfil = await Conta.PerfilAsync();
+            permitido = perfil.EhAdmin;
+        }
+        catch (Exception ex) { erro = ContaService.Mensagem(ex); permitido = false; }
+        if (permitido != true) return;
+
+        await Atualizar();
+        cts = new CancellationTokenSource();
+        _ = Repetir(cts.Token);
+    }
+
+    async Task Repetir(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                // dados a cada 2 s; o cronômetro anda a cada 1 s
+                if (++voltas % 2 == 0) await Atualizar();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    async Task Atualizar()
+    {
+        try
+        {
+            resumo = await Conta.AdminResumoAsync();
+            salas = await Conta.AdminSalasAsync(todas);
+            if (selecionada is { } id)
+            {
+                // a sala escolhida continua na lista mesmo se parar
+                if (Atual is null)
+                {
+                    var todasSalas = await Conta.AdminSalasAsync(true);
+                    if (todasSalas.FirstOrDefault(s => s.Id == id) is { } s) salas.Add(s);
+                }
+                var novaPergunta = await Conta.AdminPerguntaAsync(id);
+                var chegou = DateTimeOffset.UtcNow;
+                var novosJogadores = await Conta.AdminJogadoresAsync(id);
+                var novosEventos = await Conta.AdminEventosAsync(id);
+                if (selecionada != id) return;   // trocou de sala enquanto esta carregava
+                pergunta = novaPergunta;
+                recebidaEm = chegou;
+                jogadores = novosJogadores;
+                eventos = novosEventos;
+            }
+            erro = null;
+        }
+        catch (Exception ex) { erro = ContaService.Mensagem(ex); }
+    }
+
+    async Task Assistir(Guid id)
+    {
+        selecionada = id;
+        pergunta = null;
+        jogadores = new();
+        eventos = new();
+        await IrAoTopo();
+        await Atualizar();
+    }
+
+    /// <summary>No celular a sala ocupa a tela: volta para a lista.</summary>
+    async Task Fechar()
+    {
+        selecionada = null;
+        pergunta = null;
+        await IrAoTopo();
+    }
+
+    async Task IrAoTopo()
+    {
+        try { await JS.InvokeVoidAsync("scrollTo", 0, 0); } catch { }
+    }
+
+    async Task Filtrar(bool mostrarTodas)
+    {
+        todas = mostrarTodas;
+        await Atualizar();
+    }
+
+    static RenderFragment EtiquetaEstado(AdminSala s) =>
+        @<span class="estado estado-@(s.AoVivo == true ? s.Estado : "parada")">@(s.AoVivo == true || s.Estado == "fim" ? NomeEstado(s.Estado) : "parada")</span>;
+
+    static string NomeEstado(string estado) => estado switch
+    {
+        "lobby" => "sala de espera",
+        "rodada" => "abrindo rodada",
+        "pergunta" => "jogando",
+        "fim" => "terminou",
+        _ => estado,
+    };
+
+    public void Dispose()
+    {
+        cts?.Cancel();
+        cts?.Dispose();
+    }
+}

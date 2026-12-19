@@ -15,6 +15,7 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
     bool logado;
     bool realtimeConectado;
     Supabase.Realtime.RealtimeChannel? canal;
+    int visita;   // muda a cada entrada ou saída: quem saiu enquanto a sala carregava não mexe mais em nada
 
     public bool Configurado => config.Valido;
     public Sala? Sala { get; private set; }
@@ -49,15 +50,21 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
         return await sb.Rpc<List<Categoria>>("listar_categorias", new Dictionary<string, object>()) ?? new();
     }
 
-    public async Task<string> CriarSalaAsync(int metaPontos, string apelido, string? avatar = null)
+    public async Task<string> CriarSalaAsync(int rodadas, string apelido, string? avatar = null, string vitoria = ModosVitoria.Pontos, bool itens = false,
+        string[]? modos = null, string[]? tiposItens = null)
     {
         await GarantirLoginAsync();
         var args = new Dictionary<string, object>
         {
-            ["p_meta"] = metaPontos,
+            ["p_rodadas"] = rodadas,
             ["p_nome"] = apelido.Trim(),
+            ["p_vitoria"] = vitoria,
+            ["p_itens"] = itens,
         };
         if (avatar is not null) args["p_avatar"] = avatar;
+        // sem lista = todos ligados
+        if (modos is not null) args["p_modos"] = modos;
+        if (tiposItens is not null) args["p_tipos_itens"] = tiposItens;
         return (await sb.Rpc<string>("criar_sala", args))!;
     }
 
@@ -80,13 +87,16 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
     {
         await GarantirLoginAsync();
         await SairDaSalaAsync();
+        var minhaVisita = visita;
 
         codigo = codigo.Trim().ToUpperInvariant();
         var sala = await sb.From<Sala>().Where(s => s.Codigo == codigo).Single()
                    ?? throw new InvalidOperationException("Sala não encontrada.");
+        if (minhaVisita != visita) return true;
 
         Sala = sala;
         await CarregarPlacarAsync();
+        if (minhaVisita != visita) return true;
         if (!Placar.Any(j => j.UserId == MeuId))
         {
             Sala = null;
@@ -96,14 +106,17 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
 
         if (sala.Estado == EstadoSala.Pergunta)
             await CarregarPerguntaAsync();
+        if (minhaVisita != visita) return true;
 
-        await AssinarRealtimeAsync(sala.Id);
+        // Não espera o Realtime para mostrar a sala: se ele demorar, a recarga periódica cobre.
+        _ = AssinarRealtimeAsync(sala.Id, minhaVisita);
         Mudou?.Invoke();
         return true;
     }
 
     public async Task SairDaSalaAsync()
     {
+        visita++;
         if (canal is not null)
         {
             try { canal.Unsubscribe(); } catch (Exception ex) { log.LogWarning(ex, "Erro ao sair do canal"); }
@@ -169,6 +182,15 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
         await AtualizarRodadaAsync();
     }
 
+    /// <summary>Usa um item da mochila nos 3 s antes da pergunta.</summary>
+    public async Task UsarItemAsync(string item, Guid? alvo)
+    {
+        var args = new Dictionary<string, object> { ["p_sala"] = Sala!.Id, ["p_item"] = item };
+        if (alvo is { } a) args["p_alvo"] = a;
+        await sb.Rpc("usar_item", args);
+        await AtualizarRodadaAsync();
+    }
+
     /// <summary>Quem foi sorteado escolhe o tema; a rodada começa na hora.</summary>
     public async Task EscolherTemaAsync(string tema)
     {
@@ -225,7 +247,7 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
             new Dictionary<string, object> { ["p_sala"] = Sala.Id }) ?? new();
     }
 
-    async Task AssinarRealtimeAsync(Guid salaId)
+    async Task AssinarRealtimeAsync(Guid salaId, int minhaVisita)
     {
         try
         {
@@ -234,16 +256,17 @@ public sealed class GameService(Supabase.Client sb, SupabaseConfig config, ILogg
                 await sb.Realtime.ConnectAsync();
                 realtimeConectado = true;
             }
+            if (minhaVisita != visita) return;
             // Garante que o Realtime use o token do jogador (a RLS vale também para os avisos).
             if (sb.Auth.CurrentSession?.AccessToken is { } token)
                 sb.Realtime.SetAuth(token);
 
-            canal = sb.Realtime.Channel($"sala-{salaId}");
-            canal.OnPostgresChange((_, _) => _ = AoMudarAsync(), ListenType.All,
+            var novo = canal = sb.Realtime.Channel($"sala-{salaId}");
+            novo.OnPostgresChange((_, _) => _ = AoMudarAsync(), ListenType.All,
                 new PostgresChangesFilter { Schema = "public", Table = "salas", Filter = $"id=eq.{salaId}" });
-            canal.OnPostgresChange((_, _) => _ = AoMudarAsync(), ListenType.All,
+            novo.OnPostgresChange((_, _) => _ = AoMudarAsync(), ListenType.All,
                 new PostgresChangesFilter { Schema = "public", Table = "jogadores", Filter = $"sala_id=eq.{salaId}" });
-            await canal.Subscribe();
+            await novo.Subscribe();
         }
         catch (Exception ex)
         {

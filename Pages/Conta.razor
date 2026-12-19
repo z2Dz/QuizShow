@@ -1,0 +1,339 @@
+@page "/conta"
+@inject ContaService Contas
+@inject GameService Game
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject ShowService Show
+
+<PageTitle>Meu perfil · QuizShow</PageTitle>
+
+<div class="tela-conta">
+    <div class="pagina-topo">
+        <a href="" class="folha-icone" aria-label="Voltar ao início"><Icone Nome="voltar" /></a>
+        <h1>Meu perfil</h1>
+    </div>
+
+    @if (!Game.Configurado)
+    {
+        <div class="cartao"><p class="dica">Falta configurar o Supabase (veja a tela inicial).</p></div>
+    }
+    else if (perfil is null)
+    {
+        <div class="cartao centro"><p class="dica">Carregando seu perfil<span class="esperando"><i></i><i></i><i></i></span></p></div>
+    }
+    else
+    {
+        var apelido = string.IsNullOrWhiteSpace(nome) ? "Jogador" : nome;
+        <div class="conta-lado">
+            @* ---------- quem sou eu ---------- *@
+            <section class="painel-bloco conta-cartao">
+                <button class="trocar-avatar" title="Editar perfil" aria-label="Editar perfil" @onclick="AbrirEdicao">
+                    <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@apelido" Imagem="@(avatar ?? "")" Tamanho="96" />
+                    <span class="lapis"><Icone Nome="lapis" /></span>
+                </button>
+                <h2>@apelido</h2>
+                @if (perfil.TemConta)
+                {
+                    <span class="selo-conta"><Icone Nome="check-circulo" /> <span>@perfil.Email</span></span>
+                }
+                else
+                {
+                    <span class="selo-conta convidado"><Icone Nome="usuario" /> Convidado</span>
+                }
+                <button class="botao secundario" @onclick="AbrirEdicao"><Icone Nome="lapis" /> Editar perfil</button>
+            </section>
+
+            @if (aviso is not null) { <p class="aviso-conta" role="status"><Icone Nome="check-circulo" /> @aviso</p> }
+            @if (erro is not null && !editando) { <p class="erro">@erro</p> }
+
+            @* ---------- criar conta / entrar ---------- *@
+            @if (!perfil.TemConta)
+            {
+                <section class="painel-bloco">
+                    <h2>@(modoEntrar ? "Entre na sua conta" : "Guarde seu progresso")</h2>
+                    <p class="dica">
+                        @(modoEntrar
+                            ? "Veja seu histórico em qualquer aparelho. O que você jogou aqui como convidado não vai junto."
+                            : "Crie uma conta e as partidas que você já jogou neste aparelho vão junto.")
+                    </p>
+                    <div class="trilho" role="tablist">
+                        <button type="button" class="@(!modoEntrar ? "ativo" : "")" role="tab" aria-selected="@(!modoEntrar ? "true" : "false")" @onclick="() => { modoEntrar = false; erro = null; }">Criar conta</button>
+                        <button type="button" class="@(modoEntrar ? "ativo" : "")" role="tab" aria-selected="@(modoEntrar ? "true" : "false")" @onclick="() => { modoEntrar = true; erro = null; }">Já tenho conta</button>
+                    </div>
+                    <form class="form-conta" @onsubmit="Enviar" @onsubmit:preventDefault>
+                        <label><span>E-mail</span>
+                            <input class="campo" type="email" placeholder="seu@email.com" autocomplete="email" @bind="email" required /></label>
+                        <label><span>Senha</span>
+                            <input class="campo" type="password" placeholder="Mínimo 6 caracteres" autocomplete="@(modoEntrar ? "current-password" : "new-password")" @bind="senha" required minlength="6" /></label>
+                        <button class="botao primario" type="submit" disabled="@ocupado">@(ocupado ? "Aguarde…" : modoEntrar ? "Entrar" : "Criar conta")</button>
+                    </form>
+                </section>
+            }
+
+            @if (perfil.EhAdmin || perfil.TemConta)
+            {
+                <nav class="conta-links" aria-label="Conta">
+                    @if (perfil.EhAdmin)
+                    {
+                        <a href="admin"><Icone Nome="escudo" /> <span>Painel do admin</span> <Icone Nome="seta-fina" /></a>
+                    }
+                    @if (perfil.TemConta)
+                    {
+                        <button disabled="@ocupado" @onclick="Sair"><Icone Nome="sair" /> <span>Sair da conta</span></button>
+                    }
+                </nav>
+            }
+        </div>
+
+        <div class="conta-dados">
+            @* ---------- estatísticas ---------- *@
+            <section class="painel-bloco">
+                <h2>Estatísticas</h2>
+                @if (stats is null || stats.Partidas == 0)
+                {
+                    <div class="vazio-bloco">
+                        <Icone Nome="grafico" />
+                        <p>Jogue uma partida até o fim para ver seus números aqui.</p>
+                        <a class="botao primario" href="">Jogar agora</a>
+                    </div>
+                }
+                else
+                {
+                    <div class="destaques">
+                        <div class="anel" style="--pct:@stats.PctAcertos" role="img" aria-label="@stats.PctAcertos% de acertos">
+                            <span><b>@stats.PctAcertos%</b><small>acertos</small></span>
+                        </div>
+                        <div class="numeros">
+                            <div><b>@stats.Partidas</b><small>@(stats.Partidas == 1 ? "partida" : "partidas")</small></div>
+                            <div class="ouro"><b>@stats.Vitorias</b><small>@(stats.Vitorias == 1 ? "vitória" : "vitórias")</small></div>
+                            <div><b>@stats.Podios</b><small>@(stats.Podios == 1 ? "pódio" : "pódios")</small></div>
+                        </div>
+                    </div>
+                    <dl class="lista-numeros">
+                        <div><dt>Respostas certas</dt><dd>@stats.Acertos de @stats.Respondidas</dd></div>
+                        <div><dt>Maior pontuação</dt><dd>@Milhar(stats.MaiorPontuacao)</dd></div>
+                        <div><dt>Pontos no total</dt><dd>@Milhar(stats.PontosTotal)</dd></div>
+                        @if (stats.TempoMedioMs is int medio) { <div><dt>Tempo médio de resposta</dt><dd>@Segundos(medio) s</dd></div> }
+                        @if (stats.TempoMedioAcertoMs is int acerto) { <div><dt>Tempo médio quando acerta</dt><dd>@Segundos(acerto) s</dd></div> }
+                    </dl>
+                    @if (stats.MelhorTema is not null)
+                    {
+                        <div class="temas-conta">
+                            @BarraTema("Melhor tema", stats.MelhorTema, stats.MelhorTemaPct ?? 0, "bom")
+                            @if (stats.PiorTema is not null && stats.PiorTema != stats.MelhorTema)
+                            {
+                                @BarraTema("Precisa treinar", stats.PiorTema, stats.PiorTemaPct ?? 0, "ruim")
+                            }
+                        </div>
+                    }
+                }
+            </section>
+
+            @* ---------- histórico ---------- *@
+            @if (historico.Count > 0)
+            {
+                <section class="painel-bloco">
+                    <h2>Últimas partidas</h2>
+                    <ul class="historico">
+                        @foreach (var h in historico.Take(verTudo ? historico.Count : 5))
+                        {
+                            <li>
+                                <span class="lugar lugar@(Math.Min(h.Colocacao, 4))">@(h.Colocacao)º</span>
+                                <span class="info">
+                                    <strong>@ModosVitoria.Obter(h.Vitoria).Nome</strong>
+                                    <small>@(h.Colocacao == 1 ? "Você venceu" : $"Venceu {h.Vencedor}") · @h.Acertos de @h.Respondidas certas</small>
+                                    <small class="com-quem">@string.Join(", ", h.Jogadores)</small>
+                                </span>
+                                <span class="quando" title="@h.TerminouEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · sala @h.Codigo"><b>@Milhar(h.Pontos) pts</b><small>@Quando(h.TerminouEm)</small></span>
+                            </li>
+                        }
+                    </ul>
+                    @if (historico.Count > 5)
+                    {
+                        <button class="ligar-todos ver-mais" @onclick="() => verTudo = !verTudo">@(verTudo ? "Mostrar menos" : $"Ver todas ({historico.Count})")</button>
+                    }
+                </section>
+            }
+        </div>
+    }
+</div>
+
+@* ---------- editar perfil: sobe no celular, centralizado no PC ---------- *@
+@if (editando)
+{
+    <div class="folha-fundo centrada" @onclick="FecharEdicao">
+        <div class="folha" role="dialog" aria-modal="true" aria-label="Editar perfil" @onclick:stopPropagation>
+            <div class="puxador" aria-hidden="true"></div>
+            <div class="folha-topo">
+                <h2>Editar perfil</h2>
+                <button class="folha-icone" aria-label="Fechar" @onclick="FecharEdicao"><Icone Nome="x" /></button>
+            </div>
+            <div class="folha-corpo">
+                <div class="edita-nome">
+                    <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(nomeNovo) ? "?" : nomeNovo)" Imagem="@(avatarNovo ?? "")" Tamanho="64" />
+                    <label><span>Apelido</span>
+                        <input class="campo" maxlength="20" placeholder="Seu apelido" @bind="nomeNovo" @bind:event="oninput" /></label>
+                </div>
+                <p class="rotulo">Avatar</p>
+                <div class="galeria-avatares" role="group" aria-label="Escolha seu avatar">
+                    <button class="opcao-avatar @(avatarNovo is null ? "escolhido" : "")" title="Só a inicial" aria-pressed="@(avatarNovo is null ? "true" : "false")" @onclick="() => avatarNovo = null">
+                        <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(nomeNovo) ? "?" : nomeNovo)" Imagem="" Tamanho="54" />
+                    </button>
+                    @foreach (var (id, n) in Avatares.Todos)
+                    {
+                        <button class="opcao-avatar @(avatarNovo == id ? "escolhido" : "")" title="@n" aria-pressed="@(avatarNovo == id ? "true" : "false")" @onclick="() => avatarNovo = id">
+                            <img src="@Avatares.Url(id)" alt="@n" width="58" height="58" />
+                        </button>
+                    }
+                </div>
+            </div>
+            @if (erro is not null) { <p class="erro">@erro</p> }
+            <button class="botao primario" disabled="@(ocupado || nomeNovo.Trim().Length == 0)" @onclick="SalvarPerfil">@(ocupado ? "Salvando…" : "Salvar")</button>
+        </div>
+    </div>
+}
+
+@code {
+    Perfil? perfil;
+    Estatisticas? stats;
+    List<PartidaJogada> historico = new();
+    string nome = "";
+    string? avatar;
+    bool editando, verTudo, modoEntrar, ocupado;
+    string nomeNovo = "";      // rascunho da edição: só vale depois de salvar
+    string? avatarNovo;
+    string email = "", senha = "";
+    string? erro, aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Game.Configurado) return;
+        await Carregar();
+    }
+
+    async Task Carregar()
+    {
+        try
+        {
+            perfil = await Contas.PerfilAsync();
+            nome = perfil.Nome;
+            avatar = Avatares.Existe(perfil.Avatar) ? perfil.Avatar : null;
+            if (string.IsNullOrWhiteSpace(nome))
+            {
+                // ainda não jogou: usa o que a tela inicial guardou
+                try { nome = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.apelido") ?? ""; } catch { }
+                try { var a = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.avatar"); if (Avatares.Existe(a)) avatar = a; } catch { }
+            }
+            stats = await Contas.EstatisticasAsync();
+            historico = await Contas.HistoricoAsync();
+        }
+        catch (Exception ex) { erro = ContaService.Mensagem(ex); perfil ??= new Perfil(); }
+    }
+
+    async Task Enviar()
+    {
+        erro = aviso = null;
+        if (senha.Length < 6) { erro = "Senha fraca: use pelo menos 6 caracteres."; return; }
+        ocupado = true;
+        try
+        {
+            if (modoEntrar)
+            {
+                await Contas.EntrarAsync(email, senha);
+                aviso = "Bem-vindo de volta!";
+            }
+            else if (await Contas.CriarContaAsync(email, senha))
+            {
+                aviso = "Conta criada! Seu histórico de convidado veio junto.";
+            }
+            else
+            {
+                aviso = "Enviamos um link para o seu e-mail. Confirme e depois volte aqui para definir a senha.";
+            }
+            senha = "";
+            await Carregar();
+            await GuardarNoAparelho();
+        }
+        catch (Exception ex) { erro = ContaService.Mensagem(ex); }
+        finally { ocupado = false; }
+    }
+
+    void AbrirEdicao()
+    {
+        erro = aviso = null;
+        nomeNovo = nome;
+        avatarNovo = avatar;
+        editando = true;
+    }
+
+    void FecharEdicao()
+    {
+        editando = false;
+        erro = null;
+    }
+
+    async Task SalvarPerfil()
+    {
+        erro = aviso = null;
+        ocupado = true;
+        try
+        {
+            await Contas.SalvarPerfilAsync(nomeNovo.Trim(), avatarNovo);
+            nome = nomeNovo.Trim();
+            avatar = avatarNovo;
+            editando = false;
+            await GuardarNoAparelho();
+            perfil = await Contas.PerfilAsync();
+            aviso = "Perfil salvo!";
+        }
+        catch (Exception ex) { erro = ContaService.Mensagem(ex); }
+        finally { ocupado = false; }
+    }
+
+    async Task Sair()
+    {
+        erro = aviso = null;
+        ocupado = true;
+        try
+        {
+            await Contas.SairAsync();
+            aviso = "Você saiu. Agora está jogando como convidado.";
+            await Carregar();
+        }
+        catch (Exception ex) { erro = ContaService.Mensagem(ex); }
+        finally { ocupado = false; }
+    }
+
+    /// <summary>A tela inicial usa o apelido e o avatar guardados no aparelho.</summary>
+    async Task GuardarNoAparelho()
+    {
+        if (string.IsNullOrWhiteSpace(nome)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("localStorage.setItem", "quizshow.apelido", nome.Trim());
+            Show.DefinirAvatar(avatar);
+        }
+        catch { }
+    }
+
+    static RenderFragment BarraTema(string rotulo, string tema, int pct, string classe) =>
+        @<div class="barra-tema @classe">
+            <small>@rotulo</small>
+            <span><strong>@tema</strong><b>@pct%</b></span>
+            <i aria-hidden="true"><em style="width:@pct%"></em></i>
+        </div>;
+
+    static string Milhar(int n) => n.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR"));
+
+    static string Segundos(int ms) => (ms / 1000.0).ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR"));
+
+    static string Quando(DateTimeOffset t)
+    {
+        var d = DateTimeOffset.Now - t;
+        if (d.TotalMinutes < 1) return "agora";
+        if (d.TotalHours < 1) return $"há {(int)d.TotalMinutes} min";
+        if (d.TotalDays < 1) return $"há {(int)d.TotalHours} h";
+        if (d.TotalDays < 2) return "ontem";
+        return t.ToLocalTime().ToString("dd/MM");
+    }
+}

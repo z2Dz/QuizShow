@@ -28,5 +28,6 @@ builder.Services.AddSingleton(sp => new Supabase.Client(
 
 builder.Services.AddSingleton<GameService>();
 builder.Services.AddSingleton<ShowService>();
+builder.Services.AddSingleton<ContaService>();
 
 await builder.Build().RunAsync();

@@ -5,9 +5,11 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
 ## Como configurar
 
 1. Crie um projeto no [Supabase](https://supabase.com) (o plano grátis serve).
-2. Em **Authentication → Sign In / Providers**, ative **Anonymous sign-ins**.
-3. No **SQL Editor**, rode `supabase/schema.sql`, depois `supabase/seed.sql`, `supabase/seed_extra.sql`, `supabase/seed_temas.sql` e `supabase/seed_mais_100.sql`
-   (`seed.sql` e `seed_extra.sql` só uma vez; os outros e o schema podem ser rodados de novo sem duplicar).
+2. Em **Authentication → Sign In / Providers**, ative **Anonymous sign-ins**. Para as contas
+   com e-mail, deixe o provedor **Email** ligado e desligue **Confirm email** (o envio de
+   e-mails do plano grátis é limitado a poucos por hora).
+3. No **SQL Editor**, rode `supabase/schema.sql` e depois `supabase/perguntas.sql`
+   (os dois podem ser rodados de novo sem duplicar).
 4. Em **Project Settings → API**, copie a **Project URL** e a chave **anon public** para
    `wwwroot/appsettings.json`. Nunca coloque a chave `service_role` no app.
 5. Rode o app:
@@ -16,10 +18,31 @@ Quiz multiplayer online, feito como PWA em Blazor WebAssembly (C#) com Supabase.
    dotnet watch
    ```
 
+### Conta e painel do admin
+
+- Todo mundo joga como convidado. Em **Minha conta** (ícone de pessoa no topo) dá para criar
+  conta com e-mail e senha; o histórico de convidado vai junto. Lá ficam o perfil, as
+  estatísticas e o histórico das partidas.
+- Para virar admin, crie sua conta no app e rode no SQL Editor (troque o e-mail):
+
+  ```sql
+  insert into admins (user_id)
+  select id from auth.users where email = 'seu@email.com'
+  on conflict do nothing;
+  ```
+
+  Depois, em **Minha conta** aparece **Painel do admin** (`/admin`): salas ao vivo, quem está
+  jogando, a pergunta atual com a resposta certa, o que cada um respondeu, itens e eventos.
+  O painel só assiste, não mexe nas partidas.
+
 ## Regras do jogo
 
-- O host escolhe a **meta**: 1000 pts (3 rodadas), 2000 (5) ou 3000 (7). Cada rodada tem 5 perguntas.
-- Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, vence quem tiver mais pontos.
+- O host escolhe **como se ganha** e a duração (cada rodada tem 5 perguntas):
+  - **Mais pontos** (7, 10 ou 15 rodadas): sem limite de pontos, vence quem tiver mais no fim.
+  - **Último de pé** (3, 5 ou 7 rodadas): 5 vidas para o jogo todo; errar tira uma vida; rodadas de Resgate devolvem vidas. O último vivo vence.
+  - **Mata-mata**: no fim de cada rodada sai quem tem menos pontos; com dois, a Grande final em duelo decide.
+- **Ligar e desligar**: ao criar a sala, o host escolhe quais modos de rodada e quais itens entram na partida (a escolha fica guardada no aparelho).
+- **Itens de sabotagem** (opcional, liga na criação da sala, vale com qualquer modo): de 2 em 2 rodadas vem a Rodada dos itens, em que o primeiro a acertar cada pergunta ganha um item, e quem está em último também (até 2 na mochila). Nos 3 s antes de cada pergunta dá para usar: Congelar, Tinta (o alvo limpa esfregando), Embaralhar, Silêncio (o narrador não lê para o alvo), Ladrão, 50/50 e Turbo (próximo acerto vale o dobro). Todos veem os itens de todos no placar; segurar o item (ou passar o mouse) explica o que ele faz, e quem foi atingido fica com a marca do item na foto até a resposta sair.
 - Cada rodada tem um **modo**, sorteado a cada partida (sem repetir). Na tela inicial, tocar
   no nome de um modo abre as regras dele.
 - O **tema** de cada rodada é escolhido por um jogador sorteado (em rodízio: ninguém repete até

@@ -2,6 +2,7 @@
 @inject GameService Game
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject ShowService Show
 
 <PageTitle>QuizShow · quiz ao vivo com os amigos</PageTitle>
 
@@ -12,123 +13,293 @@
         <p class="dica">
             Abra <code>wwwroot/appsettings.json</code> e coloque a <b>Project URL</b> e a chave
             <b>anon public</b> do seu projeto (Supabase → Project Settings → API).
-            Depois rode <code>supabase/schema.sql</code>, <code>supabase/seed.sql</code> e <code>supabase/seed_extra.sql</code> no SQL Editor.
+            Depois rode <code>supabase/schema.sql</code> e <code>supabase/perguntas.sql</code> no SQL Editor.
         </p>
     </div>
 }
 else
 {
-    <div class="cartao">
-        <div class="home-topo">
-            <div>
-                <h1 class="titulo">Quem sabe mais <span class="texto-brilho">ganha o show!</span></h1>
-                <p class="dica">Crie uma sala, chame os amigos pelo código e disputem rodadas cheias de reviravoltas.</p>
-            </div>
-            <Narrador Expressao="acenando" Tamanho="130" />
-        </div>
-        <div class="vitrine" aria-label="Modos de rodada (toque para ver as regras)">
-            @foreach (var id in ModosRodada.Ordem)
-            {
-                var m = ModosRodada.Obter(id);
-                <button type="button" class="modo-@id" @onclick="() => modoAberto = m" aria-haspopup="dialog"><Icone Nome="@m.Icone" /> @m.Nome</button>
-            }
-        </div>
-        @if (modoAberto is { } aberto)
-        {
-            <div class="janela-fundo" @onclick="() => modoAberto = null" @onkeydown="@(e => { if (e.Key == "Escape") modoAberto = null; })">
-                <div class="janela-modo modo-@aberto.Id" role="dialog" aria-modal="true" aria-labelledby="titulo-modo" @onclick:stopPropagation="true">
-                    <span class="selo-janela"><Icone Nome="@aberto.Icone" /></span>
-                    <h2 id="titulo-modo">@aberto.Nome</h2>
-                    <p>@aberto.Regra</p>
-                    <p class="dica">Os modos das rodadas são sorteados em cada partida.</p>
-                    <button class="botao primario" @onclick="() => modoAberto = null" @ref="fecharModo">Entendi</button>
+    <div class="inicio @(criar ? "criando" : "")">
+        <section class="inicio-apresenta">
+            <div class="home-topo">
+                <div>
+                    <h1 class="titulo">Quem sabe mais <span>ganha o show!</span></h1>
+                    <p class="dica">Crie uma sala, chame os amigos pelo código e disputem rodadas cheias de reviravoltas.</p>
                 </div>
+                <Narrador Expressao="acenando" Tamanho="150" />
             </div>
-        }
-
-        <label class="rotulo" for="apelido">Seu apelido</label>
-        <div class="apelido">
-            <button class="trocar-avatar" title="Escolher avatar" aria-expanded="@escolhendoAvatar" @onclick="() => escolhendoAvatar = !escolhendoAvatar">
-                <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="@(avatar ?? "")" Tamanho="52" />
-                <span class="lapis" aria-hidden="true"><Icone Nome="lapis" /></span>
-            </button>
-            <input id="apelido" class="campo" maxlength="20" placeholder="Como vão te chamar no show?"
-                   autocomplete="nickname" @bind="apelido" @bind:event="oninput" />
-        </div>
-        @if (escolhendoAvatar)
-        {
-            <div class="galeria-avatares" role="listbox" aria-label="Escolha seu avatar">
-                <button class="opcao-avatar @(avatar is null ? "escolhido" : "")" role="option" aria-selected="@(avatar is null)"
-                        title="Só a inicial do apelido" @onclick="() => EscolherAvatar(null)">
-                    <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="" Tamanho="58" />
-                </button>
-                @foreach (var (id, nome) in Avatares.Todos)
+            <div class="vitrine" aria-label="Modos de rodada (toque para ver as regras)">
+                @foreach (var id in ModosRodada.Ordem)
                 {
-                    <button class="opcao-avatar @(avatar == id ? "escolhido" : "")" role="option" aria-selected="@(avatar == id)"
-                            title="@nome" @onclick="() => EscolherAvatar(id)">
-                        <img src="@Avatares.Url(id)" alt="@nome" width="58" height="58" loading="lazy" />
-                    </button>
+                    var m = ModosRodada.Obter(id);
+                    <button type="button" class="modo-@id" @onclick="() => modoAberto = m" aria-haspopup="dialog"><Icone Nome="@m.Icone" /> @m.Nome</button>
                 }
             </div>
-        }
-
-        <div class="segmentos @(criar ? "" : "direita")" role="tablist">
-            <span class="indicador" aria-hidden="true"></span>
-            <button class="segmento @(criar ? "ativo" : "")" role="tab" aria-selected="@criar" @onclick="() => criar = true"><Icone Nome="brilho" /> Criar sala</button>
-            <button class="segmento @(!criar ? "ativo" : "")" role="tab" aria-selected="@(!criar)" @onclick="() => criar = false"><Icone Nome="ingresso" /> Entrar com código</button>
-        </div>
-
-        @if (criar)
-        {
-            @if (categorias is null)
+            @if (criar)
             {
-                <p class="dica">Preparando o palco<span class="esperando"><i></i><i></i><i></i></span></p>
+                @* PC: os cartões já são as chaves *@
+                <div class="so-pc">
+                    <div class="rotulo com-contagem"><span>Modos de rodada</span>@if (modosDaPartida.Any(id => !Ligado(id))) { <button type="button" class="ligar-todos" @onclick="() => LigarTodos(modosDaPartida)">Ligar todos</button> }<small>@Resumo(modosDaPartida)</small></div>
+                    @ChavesModos
+                    @if (comItens)
+                    {
+                        <div class="rotulo com-contagem"><span>Itens de sabotagem</span>@if (idsItens.Any(id => !Ligado(id))) { <button type="button" class="ligar-todos" @onclick="() => LigarTodos(idsItens)">Ligar todos</button> }<small>@Resumo(idsItens)</small></div>
+                        @ChavesItens
+                    }
+                </div>
             }
-            else if (categorias.Count == 0)
+        </section>
+
+        <section class="inicio-forma">
+            <div class="bloco-apelido">
+                <label class="rotulo" for="apelido">Seu apelido</label>
+                <div class="apelido">
+                    <button class="trocar-avatar" title="Escolher avatar" aria-expanded="@escolhendoAvatar" @onclick="() => escolhendoAvatar = !escolhendoAvatar">
+                        <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="@(avatar ?? "")" Tamanho="52" />
+                        <span class="lapis" aria-hidden="true"><Icone Nome="lapis" /></span>
+                    </button>
+                    <input id="apelido" class="campo" maxlength="20" placeholder="Como vão te chamar?"
+                           autocomplete="nickname" @bind="apelido" @bind:event="oninput" />
+                </div>
+                @if (escolhendoAvatar)
+                {
+                    <div class="galeria-avatares" role="listbox" aria-label="Escolha seu avatar">
+                        <button class="opcao-avatar @(avatar is null ? "escolhido" : "")" role="option" aria-selected="@(avatar is null)"
+                                title="Só a inicial do apelido" @onclick="() => EscolherAvatar(null)">
+                            <Avatar Id="@(Game.MeuId ?? Guid.Empty)" Nome="@(string.IsNullOrWhiteSpace(apelido) ? "?" : apelido)" Imagem="" Tamanho="58" />
+                        </button>
+                        @foreach (var (id, nome) in Avatares.Todos)
+                        {
+                            <button class="opcao-avatar @(avatar == id ? "escolhido" : "")" role="option" aria-selected="@(avatar == id)"
+                                    title="@nome" @onclick="() => EscolherAvatar(id)">
+                                <img src="@Avatares.Url(id)" alt="@nome" width="58" height="58" loading="lazy" />
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+
+            <div class="segmentos @(criar ? "" : "direita")" role="tablist">
+                <span class="indicador" aria-hidden="true"></span>
+                <button class="segmento @(criar ? "ativo" : "")" role="tab" aria-selected="@criar" @onclick="() => criar = true"><Icone Nome="brilho" /> Criar sala</button>
+                <button class="segmento @(!criar ? "ativo" : "")" role="tab" aria-selected="@(!criar)" @onclick="() => criar = false"><Icone Nome="ingresso" /> <span>Entrar<span class="so-pc"> com código</span></span></button>
+            </div>
+
+            @if (criar)
             {
-                <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/seed.sql</code>, <code>supabase/seed_extra.sql</code>, <code>supabase/seed_temas.sql</code> e <code>supabase/seed_mais_100.sql</code> no Supabase.</p>
+                @if (categorias is null)
+                {
+                    <p class="dica">Preparando o palco<span class="esperando"><i></i><i></i><i></i></span></p>
+                }
+                else if (categorias.Count == 0)
+                {
+                    @if (erro is null) { <p class="dica">Nenhuma pergunta cadastrada ainda. Rode <code>supabase/perguntas.sql</code> no Supabase.</p> }
+                }
+                else
+                {
+                    @* celular: resumo que abre o painel de opções *@
+                    <button type="button" class="resumo-sala so-celular" aria-haspopup="dialog" @onclick="@(() => painel = "opcoes")">
+                        <Icone Nome="ajustes" />
+                        <span><strong>@ResumoPartida</strong><small>@ResumoConteudo</small></span>
+                        <b>Alterar <Icone Nome="seta-fina" /></b>
+                    </button>
+                    @* PC: tudo à vista *@
+                    <div class="so-pc">
+                        @EscolhaVitoria
+                        @EscolhaDuracao
+                        @ChaveItens
+                    </div>
+                    @Avisos
+                }
             }
             else
             {
-                <label class="rotulo">Meta de pontos</label>
-                <div class="metas">
-                    @foreach (var m in Metas.Opcoes)
+                <label class="rotulo" for="codigo">Código da sala</label>
+                <input id="codigo" class="campo codigo" maxlength="5" placeholder="•••••" autocomplete="off"
+                       @bind="codigo" @bind:event="oninput" @onkeyup="EnterParaEntrar" />
+            }
+
+            @if (erro is not null) { <p class="erro">@erro</p> }
+
+            <div class="barra-acao">
+                @if (criar)
+                {
+                    @if (categorias is { Count: > 0 })
                     {
-                        <button class="meta @(m.Pontos == meta ? "ativa" : "")" @onclick="() => meta = m.Pontos" aria-pressed="@(m.Pontos == meta)">
-                            <span class="icone"><Icone Nome="@(m.Rodadas switch { 3 => "raio", 5 => "fogo", _ => "trofeu" })" /></span>
-                            <strong>@m.Pontos pts</strong>
-                            <small>@m.Rodadas rodadas · partida @m.Duracao</small>
+                        <p class="resumo-linha">@(apelido.Trim().Length == 0 ? "Digite um apelido para continuar." : $"{ResumoPartida} · {ResumoConteudo}")</p>
+                        <button class="botao" disabled="@(ocupado || !ApelidoOk || FaltaModo || FaltaItem)" @onclick="Criar">
+                            @if (ocupado) { <text>Abrindo as cortinas…</text> } else { <Icone Nome="brilho" /> <text>Criar sala</text> }
                         </button>
                     }
-                </div>
-                <p class="dica" style="margin-top:.9rem">Quem chegar primeiro à meta vence. Se as rodadas acabarem antes, ganha quem tiver mais pontos.</p>
-                <button class="botao" disabled="@(ocupado || !ApelidoOk)" @onclick="Criar">
-                    @if (ocupado) { <text>Abrindo as cortinas…</text> } else { <Icone Nome="claquete" /> <text>Criar sala</text> }
-                </button>
-            }
-        }
-        else
-        {
-            <label class="rotulo" for="codigo">Código da sala</label>
-            <input id="codigo" class="campo codigo" maxlength="5" placeholder="•••••" autocomplete="off"
-                   @bind="codigo" @bind:event="oninput" @onkeyup="EnterParaEntrar" />
-            <button class="botao" disabled="@(ocupado || !ApelidoOk || codigo.Trim().Length != 5)" @onclick="Entrar">
-                @if (ocupado) { <text>Entrando…</text> } else { <Icone Nome="ingresso" /> <text>Entrar no show</text> }
-            </button>
-        }
-
-        @if (apelido.Length == 0 && erro is null && categorias is { Count: > 0 })
-        {
-            <p class="dica" style="margin-top:.8rem; text-align:center">Digite um apelido para continuar.</p>
-        }
-        @if (erro is not null)
-        {
-            <p class="erro">@erro</p>
-        }
+                }
+                else
+                {
+                    @if (apelido.Trim().Length == 0) { <p class="resumo-linha">Digite um apelido para continuar.</p> }
+                    <button class="botao" disabled="@(ocupado || !ApelidoOk || codigo.Trim().Length != 5)" @onclick="Entrar">
+                        @if (ocupado) { <text>Entrando…</text> } else { <Icone Nome="ingresso" /> <text>Entrar no show</text> }
+                    </button>
+                }
+            </div>
+        </section>
     </div>
+
+    @if (modoAberto is { } aberto)
+    {
+        <div class="janela-fundo" @onclick="() => modoAberto = null" @onkeydown="@(e => { if (e.Key == "Escape") modoAberto = null; })">
+            <div class="janela-modo modo-@aberto.Id" role="dialog" aria-modal="true" aria-labelledby="titulo-modo" @onclick:stopPropagation="true">
+                <span class="selo-janela"><Icone Nome="@aberto.Icone" /></span>
+                <h2 id="titulo-modo">@aberto.Nome</h2>
+                <p>@aberto.Regra</p>
+                <p class="dica">Os modos das rodadas são sorteados em cada partida. Ao criar a sala, dá para desligar os que você não quiser.</p>
+                <button class="botao primario" @onclick="() => modoAberto = null" @ref="fecharModo">Entendi</button>
+            </div>
+        </div>
+    }
+
+    @if (painel is not null)
+    {
+        <div class="folha-fundo so-celular" @onclick="() => painel = null" @onkeydown="@(e => { if (e.Key == "Escape") painel = null; })">
+            <div class="folha" role="dialog" aria-modal="true" aria-labelledby="titulo-folha" tabindex="-1" @ref="folha" @onclick:stopPropagation="true">
+                <span class="puxador" aria-hidden="true"></span>
+                @if (painel == "opcoes")
+                {
+                    <div class="folha-topo">
+                        <h2 id="titulo-folha">Opções da sala</h2>
+                        <button type="button" class="folha-icone" aria-label="Fechar" @onclick="() => painel = null"><Icone Nome="x" /></button>
+                    </div>
+                    <div class="folha-corpo">
+                        @EscolhaVitoria
+                        <p class="dica">@ModosVitoria.Obter(vitoria).Resumo.</p>
+                        @EscolhaDuracao
+                        <div class="rotulo">O que entra na partida</div>
+                        <button type="button" class="linha-opcao" @onclick="@(() => painel = "modos")">
+                            <Icone Nome="dado" /><span><strong>Modos de rodada</strong><small>@Resumo(modosDaPartida)</small></span><b>Escolher <Icone Nome="seta-fina" /></b>
+                        </button>
+                        @ChaveItens
+                        @if (comItens)
+                        {
+                            <button type="button" class="linha-opcao dentro" @onclick="@(() => painel = "itens")">
+                                <span><strong>Quais itens</strong><small>@Resumo(idsItens)</small></span><b>Escolher <Icone Nome="seta-fina" /></b>
+                            </button>
+                        }
+                        @Avisos
+                    </div>
+                    <button type="button" class="botao" @onclick="() => painel = null"><Icone Nome="check" /> Pronto</button>
+                }
+                else
+                {
+                    <div class="folha-topo">
+                        <button type="button" class="folha-icone" aria-label="Voltar" @onclick="@(() => painel = "opcoes")"><Icone Nome="voltar" /></button>
+                        <h2 id="titulo-folha">O que entra</h2>
+                        @if (listaAtual.Any(id => !Ligado(id))) { <button type="button" class="ligar-todos" @onclick="() => LigarTodos(listaAtual)">Ligar todos</button> }
+                    </div>
+                    @if (comItens)
+                    {
+                        <div class="trilho" role="tablist">
+                            <button role="tab" class="@(painel == "modos" ? "ativo" : "")" aria-selected="@(painel == "modos")" @onclick="@(() => painel = "modos")">Modos</button>
+                            <button role="tab" class="@(painel == "itens" ? "ativo" : "")" aria-selected="@(painel == "itens")" @onclick="@(() => painel = "itens")">Itens</button>
+                        </div>
+                    }
+                    <div class="folha-corpo">
+                        @(painel == "modos" ? ChavesModos : ChavesItens)
+                        @Avisos
+                    </div>
+                    <button type="button" class="botao" @onclick="@(() => painel = "opcoes")"><Icone Nome="check" /> @Resumo(listaAtual)</button>
+                }
+            </div>
+        </div>
+    }
 }
 
 @code {
+    // ---------- partes usadas no celular (painel) e no PC (à vista) ----------
+    string? painel;            // null, "opcoes", "modos" ou "itens"
+    string? painelFocado;
+    ElementReference folha;
+    string[] listaAtual => painel == "itens" ? idsItens : modosDaPartida;
+
+    string ResumoPartida => vitoria == ModosVitoria.MataMata
+        ? "Mata-mata"
+        : $"{ModosVitoria.Obter(vitoria).Nome} · {Duracoes.Para(vitoria)[duracao].Rodadas} rodadas";
+
+    string ResumoConteudo
+    {
+        get
+        {
+            var modos = modosDaPartida.Count(Ligado);
+            var itens = idsItens.Count(Ligado);
+            return $"{modos} {(modos == 1 ? "modo" : "modos")} · {(!comItens ? "sem itens" : itens == 1 ? "1 item" : $"{itens} itens")}";
+        }
+    }
+
+    RenderFragment EscolhaVitoria => @<div>
+        <div class="rotulo">Como se ganha</div>
+        <div class="vitorias" role="radiogroup" aria-label="Como se ganha">
+            @foreach (var v in ModosVitoria.Todos)
+            {
+                <button type="button" class="vitoria-@v.Id @(v.Id == vitoria ? "ativa" : "")" role="radio" aria-checked="@(v.Id == vitoria ? "true" : "false")" title="@v.Regra" @onclick="() => vitoria = v.Id">
+                    <Icone Nome="@v.Icone" /><strong>@v.Nome</strong><small>@v.Resumo</small>
+                </button>
+            }
+        </div>
+    </div>;
+
+    RenderFragment EscolhaDuracao => @<div>
+        <div class="rotulo">Duração</div>
+        @if (vitoria == ModosVitoria.MataMata)
+        {
+            <p class="dica">São tantas rodadas quanto jogadores, menos uma.</p>
+        }
+        else
+        {
+            <div class="trilho" role="radiogroup" aria-label="Duração">
+                @foreach (var (d, i) in Duracoes.Para(vitoria).Select((d, i) => (d, i)))
+                {
+                    <button type="button" class="@(i == duracao ? "ativo" : "")" role="radio" aria-checked="@(i == duracao ? "true" : "false")" aria-label="@d.Rodadas rodadas" title="@(d.Rodadas * 5) perguntas · partida @d.Nome" @onclick="() => duracao = i">@d.Rodadas@(i == duracao ? " rodadas" : "")</button>
+                }
+            </div>
+            <p class="dica">@(Duracoes.Para(vitoria)[duracao].Rodadas * 5) perguntas · partida @Duracoes.Para(vitoria)[duracao].Nome</p>
+        }
+    </div>;
+
+    RenderFragment ChaveItens => @<button type="button" class="linha-opcao" role="switch" aria-checked="@(comItens ? "true" : "false")" @onclick="() => comItens = !comItens">
+        <Icone Nome="presente" /><span><strong>Itens de sabotagem</strong><small>Rodada dos itens de 2 em 2</small></span><i class="pino @(comItens ? "ligado" : "")" aria-hidden="true"></i>
+    </button>;
+
+    RenderFragment ChavesModos => @<div>
+        <div class="chaves">
+            @foreach (var id in modosDaPartida)
+            {
+                var m = ModosRodada.Obter(id);
+                <div class="chave @(Ligado(id) ? "ligada" : "")" @key="id">
+                    <button type="button" class="chave-botao" role="switch" aria-checked="@(Ligado(id) ? "true" : "false")" title="@m.Regra" @onclick="() => Alternar(id)">
+                        <Icone Nome="@m.Icone" /><span>@m.Nome</span><i class="pino @(Ligado(id) ? "ligado" : "")" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="chave-ajuda" aria-label="Regra: @m.Nome" title="Ver a regra" @onclick="() => modoAberto = m">?</button>
+                </div>
+            }
+        </div>
+        @if (vitoria == ModosVitoria.MataMata) { <p class="dica">A Grande final é sempre um duelo.</p> }
+    </div>;
+
+    RenderFragment ChavesItens => @<div>
+        <div class="chaves">
+            @foreach (var item in Itens.Todos)
+            {
+                <div class="chave @(Ligado(item.Id) ? "ligada" : "")" @key="item.Id">
+                    <button type="button" class="chave-botao" role="switch" aria-checked="@(Ligado(item.Id) ? "true" : "false")" title="@item.Descricao" @onclick="() => Alternar(item.Id)">
+                        <Icone Nome="@item.Icone" /><span>@item.Nome<small>@item.Descricao</small></span><i class="pino @(Ligado(item.Id) ? "ligado" : "")" aria-hidden="true"></i>
+                    </button>
+                </div>
+            }
+        </div>
+    </div>;
+
+    RenderFragment Avisos => @<text>
+        @if (FaltaModo) { <p class="erro">Ligue pelo menos um modo de rodada@(Ligado("resgate") && vitoria == ModosVitoria.Ultimo ? " além do Resgate" : "").</p> }
+        @if (FaltaItem) { <p class="erro">Ligue pelo menos um item, ou desligue os itens de sabotagem.</p> }
+    </text>;
+
     [SupplyParameterFromQuery(Name = "codigo")] public string? CodigoDoLink { get; set; }
 
     string apelido = "";
@@ -147,9 +318,53 @@ else
             try { await fecharModo.FocusAsync(); } catch { }
         }
         else if (modoAberto is null) modoFocado = null;
+
+        // o painel de opções abre com o foco dentro dele (Esc fecha)
+        if (painel is not null && painelFocado != painel)
+        {
+            painelFocado = painel;
+            try { await folha.FocusAsync(preventScroll: true); } catch { }
+        }
+        else if (painel is null) painelFocado = null;
     }
     string codigo = "";
-    int meta = 2000;
+    int duracao = 1;   // 0 rápida, 1 média, 2 longa
+    string vitoria = ModosVitoria.Pontos;
+    bool comItens;
+
+    // Modos de rodada e itens desligados (guardados no aparelho para a próxima sala)
+    readonly HashSet<string> desligados = new();
+    static readonly string[] idsItens = Itens.Todos.Select(i => i.Id).ToArray();
+    string[] modosDaPartida => ModosRodada.Para(vitoria);
+    bool Ligado(string id) => !desligados.Contains(id);
+    bool FaltaModo => !modosDaPartida.Any(id => id != "resgate" && Ligado(id));
+    bool FaltaItem => comItens && !idsItens.Any(Ligado);
+
+    string Resumo(string[] ids)
+    {
+        var fora = ids.Count(id => !Ligado(id));
+        return fora == 0 ? $"Todos os {ids.Length} ligados" : $"{ids.Length - fora} de {ids.Length} ligados";
+    }
+
+    async Task Alternar(string id)
+    {
+        if (!desligados.Remove(id)) desligados.Add(id);
+        await SalvarDesligados();
+    }
+
+    async Task LigarTodos(string[] ids)
+    {
+        desligados.ExceptWith(ids);
+        await SalvarDesligados();
+    }
+
+    async Task SalvarDesligados()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", "quizshow.desligados", string.Join(',', desligados)); } catch { }
+    }
+
+    /// <summary>Lista para o servidor; nulo quando está tudo ligado.</summary>
+    string[]? Ligados(string[] ids) => ids.All(Ligado) ? null : ids.Where(Ligado).ToArray();
     List<Categoria>? categorias;
     bool criar = true;
     bool ocupado;
@@ -163,6 +378,13 @@ else
 
         try { apelido = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.apelido") ?? ""; }
         catch { /* sem localStorage: segue sem apelido salvo */ }
+
+        try
+        {
+            var fora = await JS.InvokeAsync<string?>("localStorage.getItem", "quizshow.desligados") ?? "";
+            desligados.UnionWith(fora.Split(',', StringSplitOptions.RemoveEmptyEntries));
+        }
+        catch { }
 
         // Avatar salvo; na primeira visita, sorteia um (dá para trocar clicando nele)
         string? salvo = null;
@@ -194,7 +416,8 @@ else
 
     Task Criar() => Executar(async () =>
     {
-        var c = await Game.CriarSalaAsync(meta, apelido, avatar ?? "");
+        var c = await Game.CriarSalaAsync(Duracoes.Para(vitoria)[duracao].Rodadas, apelido, avatar ?? "", vitoria, comItens,
+            Ligados(modosDaPartida), comItens ? Ligados(idsItens) : null);
         Nav.NavigateTo($"sala/{c}");
     });
 
@@ -211,9 +434,10 @@ else
         await SalvarAvatar();
     }
 
-    async Task SalvarAvatar()
+    Task SalvarAvatar()
     {
-        try { await JS.InvokeVoidAsync("localStorage.setItem", "quizshow.avatar", avatar ?? ""); } catch { }
+        Show.DefinirAvatar(avatar);
+        return Task.CompletedTask;
     }
 
     async Task EnterParaEntrar(KeyboardEventArgs e)

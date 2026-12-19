@@ -75,6 +75,9 @@ window.show = (() => {
         vida: () => { tom(190, 0, 0.45, { tipo: 'sine', vol: 0.4, ate: 55 }); ruido(0, 0.25, { vol: 0.15, filtro: 250 }); },
         ima: () => { tom(110, 0, 1.6, { tipo: 'sawtooth', vol: 0.06, ate: 240 }); tom(220, 0, 1.6, { tipo: 'sine', vol: 0.09, ate: 480 }); },
         moeda: () => { tom(1568, 0, 0.07, { tipo: 'square', vol: 0.05 }); tom(2093, 0.05, 0.16, { tipo: 'triangle', vol: 0.08 }); },
+        // rufar de tambor de ~1 s (suspense antes de revelar) e o estalo da revelação
+        rufar: () => { for (let i = 0; i < 22; i++) ruido(i * 0.043, 0.035, { vol: 0.04 + i * 0.005, filtro: 700 + i * 40 }); tom(98, 0, 0.95, { tipo: 'triangle', vol: 0.05, ate: 150 }); },
+        revelar: () => { ruido(0, 0.3, { vol: 0.1, filtro: 4000 }); tom(523, 0, 0.12, { tipo: 'square', vol: 0.06 }); tom(784, 0.07, 0.3, { tipo: 'triangle', vol: 0.08 }); },
         suspense: () => { tom(55, 0, 1.1, { tipo: 'sawtooth', vol: 0.12, ate: 48 }); ruido(0, 0.9, { vol: 0.06, filtro: 220 }); },
         golpe: () => { ruido(0, 0.22, { vol: 0.35, filtro: 5000, ate: 600 }); tom(160, 0.04, 0.35, { tipo: 'square', vol: 0.18, ate: 40 }); },
         quique: () => { tom(180, 0, 0.12, { tipo: 'sine', vol: 0.25, ate: 90 }); ruido(0, 0.05, { vol: 0.1, filtro: 900 }); },
@@ -101,8 +104,30 @@ window.show = (() => {
         },
     };
 
+    // Um som para cada item de sabotagem (todos na sala ouvem quando ele é usado)
+    const sonsItens = {
+        // cristais de gelo se formando e um estalo
+        congelar: () => { [2093, 2637, 3136, 3951].forEach((f, i) => tom(f, i * 0.06, 0.35, { tipo: 'sine', vol: 0.09 })); ruido(0.05, 0.5, { vol: 0.1, filtro: 7000, ate: 2500 }); tom(1400, 0.32, 0.09, { tipo: 'square', vol: 0.07, ate: 500 }); },
+        // "splash" molhado e pingos
+        tinta: () => { ruido(0, 0.28, { vol: 0.4, filtro: 900, ate: 220, q: 0.7 }); tom(260, 0, 0.2, { tipo: 'sine', vol: 0.25, ate: 70 }); [0.28, 0.4, 0.5].forEach((t, i) => tom(500 + i * 130, t, 0.08, { tipo: 'sine', vol: 0.13, ate: 1000 + i * 150 })); },
+        // cartas sendo embaralhadas
+        embaralhar: () => { for (let i = 0; i < 9; i++) ruido(i * 0.05, 0.04, { vol: 0.28, filtro: 2200 + (i % 3) * 700 }); tom(440, 0.46, 0.1, { tipo: 'triangle', vol: 0.15 }); tom(660, 0.54, 0.14, { tipo: 'triangle', vol: 0.15 }); },
+        // "shhh" e a voz sumindo
+        silencio: () => { ruido(0, 0.6, { vol: 0.3, filtro: 5200, q: 0.9 }); tom(420, 0.12, 0.45, { tipo: 'triangle', vol: 0.12, ate: 90 }); },
+        // passos na ponta do pé e a mão leve
+        ladrao: () => { [0, 0.13, 0.26].forEach((t, i) => tom(196 + i * 24, t, 0.08, { tipo: 'triangle', vol: 0.2 })); ruido(0.38, 0.25, { vol: 0.25, filtro: 600, ate: 4200 }); tom(1300, 0.42, 0.2, { tipo: 'triangle', vol: 0.12, ate: 380 }); },
+        // duas respostas cortadas
+        cinquenta: () => [0, 0.2].forEach(t => { ruido(t, 0.1, { vol: 0.28, filtro: 6000, ate: 1800 }); tom(880, t + 0.03, 0.14, { tipo: 'square', vol: 0.08, ate: 290 }); }),
+        // foguete acelerando
+        turbo: () => { ruido(0, 0.65, { vol: 0.28, filtro: 250, ate: 3800, q: 0.7 }); tom(90, 0, 0.6, { tipo: 'sawtooth', vol: 0.14, ate: 720 }); tom(1047, 0.55, 0.2, { tipo: 'triangle', vol: 0.13 }); },
+    };
+    Object.entries(sonsItens).forEach(([id, som]) => { sons['item_' + id] = som; });
+
     function tocar(nome) {
         try { sons[nome]?.(); } catch { /* áudio indisponível */ }
+    }
+    function tocarItens(itens) {
+        itens.forEach((id, i) => setTimeout(() => tocar('item_' + id), i * 650));
     }
 
     // --------------------------------------------------------------- narrador
@@ -284,7 +309,7 @@ window.show = (() => {
         ia.worker.postMessage({ tipo: 'falar', id, texto });
     });
 
-    let falaAtual = 0, audioAtual = null;
+    let falaAtual = 0, audioAtual = null, sintetizando = 0;
 
     function pararAudio() {
         if (audioAtual) { audioAtual.pause(); audioAtual = null; }
@@ -293,7 +318,9 @@ window.show = (() => {
     async function falarIA(texto) {
         const minha = ++falaAtual;
         pararAudio();
-        const wav = await sintetizar(texto);
+        sintetizando++;
+        let wav;
+        try { wav = await sintetizar(texto); } finally { sintetizando--; }
         if (minha !== falaAtual) return;              // já veio outra fala (ou calar)
         if (!wav) { falarNavegador(texto); return; }  // deu errado: usa a voz do navegador
         const a = new Audio(URL.createObjectURL(wav));
@@ -363,9 +390,28 @@ window.show = (() => {
     // Quem já usa a voz IA começa a carregá-la logo, sem atrapalhar a abertura do app
     if (ia.ligada) setTimeout(prepararIA, 4000);
 
+    let narracoes = 0;
     function narrar(texto) {
         if (!prefs.narrador || !texto) return;
+        narracoes++;
         try { falar(texto); } catch { /* sem narrador */ }
+    }
+
+    /** O narrador ainda está falando (ou preparando a fala da voz IA)? */
+    function falando() {
+        if (sintetizando > 0) return true;
+        if (audioAtual && !audioAtual.paused && !audioAtual.ended) return true;
+        try { return temFala && (speechSynthesis.speaking || speechSynthesis.pending); } catch { return false; }
+    }
+
+    /** Fala depois que a fala atual terminar, sem cortá-la. Desiste se outra fala começar nesse meio-tempo. */
+    async function narrarDepois(texto) {
+        if (!prefs.narrador || !texto) return;
+        const marca = narracoes, inicio = Date.now();
+        await new Promise(r => setTimeout(r, 250));
+        while (falando() && Date.now() - inicio < 20000) await new Promise(r => setTimeout(r, 150));
+        if (narracoes !== marca) return;
+        narrar(texto);
     }
 
     function testarVoz() {
@@ -483,6 +529,74 @@ window.show = (() => {
         };
         window.addEventListener('keydown', ouvinteTeclas);
     }
+    // ------------------------------------------- balão que explica um item
+    // Vale para qualquer elemento com data-dica: no mouse, basta passar por cima; no toque,
+    // clicar e segurar. Depois de segurar, o clique é engolido: só mostra, não usa o item.
+    let balao = null, donoBalao = null, esperaBalao = 0, vigiaBalao = 0, toqueInicio = null, engolirClique = false;
+    const alvoDica = e => e.target.closest?.('[data-dica]');
+    function fecharBalao() {
+        clearTimeout(esperaBalao); clearInterval(vigiaBalao);
+        balao?.remove();
+        balao = donoBalao = null;
+    }
+    function abrirBalao(el) {
+        fecharBalao();
+        if (!el.isConnected) return;
+        donoBalao = el;
+        balao = document.createElement('div');
+        balao.className = 'balao-item';
+        balao.setAttribute('role', 'tooltip');
+        const icone = document.createElement('span'); icone.className = 'icone';
+        const svg = el.querySelector('svg.ic');
+        if (svg) icone.appendChild(svg.cloneNode(true));
+        const texto = document.createElement('div');
+        const nome = document.createElement('strong'); nome.textContent = el.dataset.dicaNome || '';
+        const regra = document.createElement('small'); regra.textContent = el.dataset.dica;
+        texto.append(nome, regra);
+        balao.append(icone, texto);
+        document.body.appendChild(balao);
+        // em cima do item; se não couber, embaixo. Nunca sai da tela
+        const r = el.getBoundingClientRect(), w = balao.offsetWidth, h = balao.offsetHeight;
+        const x = Math.min(innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
+        const y = r.top - h - 12 >= 8 ? r.top - h - 12 : Math.min(innerHeight - h - 8, r.bottom + 12);
+        balao.style.left = x + 'px';
+        balao.style.top = y + 'px';
+        // o item pode sumir da tela (usado, roubado ou acabou a hora dos itens)
+        vigiaBalao = setInterval(() => { if (!el.isConnected) fecharBalao(); }, 200);
+    }
+    document.addEventListener('pointerover', e => {
+        if (e.pointerType !== 'mouse') return;
+        const el = alvoDica(e);
+        if (el === donoBalao) return;
+        if (el) abrirBalao(el); else if (donoBalao) fecharBalao();
+    });
+    document.documentElement.addEventListener('pointerleave', fecharBalao);
+    window.addEventListener('pointerdown', e => {
+        engolirClique = false;
+        if (e.pointerType === 'mouse') return;
+        fecharBalao();
+        const el = alvoDica(e);
+        if (!el) return;
+        toqueInicio = { x: e.clientX, y: e.clientY };
+        esperaBalao = setTimeout(() => { engolirClique = true; abrirBalao(el); vibrar(15); }, 380);
+    }, { capture: true });
+    window.addEventListener('pointermove', e => {
+        // arrastou (rolando o placar): não é "segurar"
+        if (toqueInicio && !balao && Math.hypot(e.clientX - toqueInicio.x, e.clientY - toqueInicio.y) > 10) { clearTimeout(esperaBalao); toqueInicio = null; }
+    }, { capture: true, passive: true });
+    ['pointerup', 'pointercancel'].forEach(tipo => window.addEventListener(tipo, e => {
+        if (e.pointerType === 'mouse') return;
+        toqueInicio = null;
+        fecharBalao();
+    }, { capture: true }));
+    window.addEventListener('click', e => {
+        if (!engolirClique) return;
+        engolirClique = false;
+        e.preventDefault(); e.stopImmediatePropagation();
+    }, { capture: true });
+    // segurar não abre o menu do navegador em cima do item
+    window.addEventListener('contextmenu', e => { if (alvoDica(e)) e.preventDefault(); }, { capture: true });
+
     function pararTeclas() {
         if (ouvinteTeclas) window.removeEventListener('keydown', ouvinteTeclas);
         ouvinteTeclas = null;
@@ -872,5 +986,83 @@ window.show = (() => {
         });
     }
 
-    return { cenaBatata, cenaRoubo, cenaEliminacao, objetoSvg, objetos: Object.keys(OBJETOS), tocar, narrar, calar, vozes, definirVoz, vozIA, definirVozIA, definirVelocidade, testarVoz, velocidade: () => velocidade, volumeNarrador: () => volumeNarrador, definirVolumeNarrador, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
+    // ------------------------------------------- itens: tinta nas respostas
+    // Manchas de tinta cobrem a cruz de respostas e escorrem devagar. Passar o mouse
+    // (ou o dedo) por cima limpa. A tinta não bloqueia o clique: dá para chutar no escuro.
+    let tintaAtual = null;
+    function limparTinta() {
+        if (!tintaAtual) return;
+        clearInterval(tintaAtual.escorrer);
+        tintaAtual.alvo.removeEventListener('pointermove', tintaAtual.esfregar);
+        tintaAtual.canvas.classList.add('sumindo');
+        const c = tintaAtual.canvas;
+        setTimeout(() => c.remove(), 500);
+        tintaAtual = null;
+    }
+    function tinta(seletor) {
+        limparTinta();
+        // espera as respostas aparecerem na tela
+        setTimeout(() => sujar(seletor), 120);
+    }
+    function sujar(seletor) {
+        if (tintaAtual) return;
+        const alvo = document.querySelector(seletor || '.cruz');
+        if (!alvo) return;
+        const r = alvo.getBoundingClientRect();
+        const canvas = document.createElement('canvas');
+        canvas.className = 'tinta';
+        const esc = window.devicePixelRatio || 1;
+        canvas.width = Math.round(r.width * esc); canvas.height = Math.round(r.height * esc);
+        alvo.appendChild(canvas);
+        const g = canvas.getContext('2d');
+        g.scale(esc, esc);
+        const cor = ['#1a0633', '#2b0b52', '#12002a'];
+        const gotas = [];
+        // manchas grandes + respingos
+        // espalha as manchas numa grade para cobrir quase todas as respostas
+        const lugares = [];
+        for (let cx = 0; cx < 4; cx++) for (let cy = 0; cy < 3; cy++) lugares.push([(cx + .5) / 4, (cy + .5) / 3]);
+        for (let i = 0; i < lugares.length; i++) {
+            const x = r.width * (lugares[i][0] + (Math.random() - .5) * .12), y = r.height * (lugares[i][1] + (Math.random() - .5) * .15);
+            const raio = Math.max(r.width / 8, r.height / 5) * (0.85 + Math.random() * 0.35);
+            g.fillStyle = cor[i % cor.length];
+            g.beginPath();
+            for (let a = 0; a <= Math.PI * 2 + 0.01; a += Math.PI / 9) {
+                const rr = raio * (0.75 + Math.random() * 0.45);
+                const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+                a === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+            }
+            g.closePath(); g.fill();
+            for (let k = 0; k < 6; k++) {
+                g.beginPath();
+                g.arc(x + (Math.random() - 0.5) * raio * 3, y + (Math.random() - 0.5) * raio * 3, 3 + Math.random() * 9, 0, Math.PI * 2);
+                g.fill();
+            }
+            if (i % 2 === 0) gotas.push({ x: x + (Math.random() - 0.5) * raio, y: y + raio * 0.6, l: 4 + Math.random() * 5, c: cor[i % cor.length] });
+        }
+        // escorre
+        const escorrer = setInterval(() => {
+            for (const d of gotas) {
+                if (d.y > r.height) continue;
+                g.fillStyle = d.c;
+                g.beginPath(); g.arc(d.x, d.y, d.l, 0, Math.PI * 2); g.fill();
+                g.fillRect(d.x - d.l, d.y - 6, d.l * 2, 6);
+                d.y += 1.2 + Math.random(); d.l = Math.max(2, d.l - 0.02);
+            }
+        }, 60);
+        // limpa por onde o ponteiro passa
+        const esfregar = e => {
+            const b = alvo.getBoundingClientRect();
+            const x = e.clientX - b.left, y = e.clientY - b.top;
+            g.save();
+            g.globalCompositeOperation = 'destination-out';
+            g.beginPath(); g.arc(x, y, e.pointerType === 'touch' ? 34 : 26, 0, Math.PI * 2); g.fill();
+            g.restore();
+        };
+        alvo.addEventListener('pointermove', esfregar);
+        tocar('squeak');
+        tintaAtual = { canvas, alvo, escorrer, esfregar };
+    }
+
+    return { tinta, limparTinta, cenaBatata, cenaRoubo, cenaEliminacao, objetoSvg, objetos: Object.keys(OBJETOS), tocar, tocarItens, narrar, narrarDepois, calar, vozes, definirVoz, vozIA, definirVozIA, definirVelocidade, testarVoz, velocidade: () => velocidade, volumeNarrador: () => volumeNarrador, definirVolumeNarrador, confete, vibrar, flip, configurar, ouvirTeclas, pararTeclas, avisarSeBloqueado, compartilhar };
 })();

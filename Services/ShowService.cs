@@ -11,12 +11,15 @@ public sealed class ShowService(IJSRuntime js)
     const string ChaveSom = "quizshow.som";
     const string ChaveNarrador = "quizshow.narrador";
     const string ChaveBoneco = "quizshow.boneco";
+    const string ChaveAvatar = "quizshow.avatar";
     bool carregado;
 
     public bool Som { get; private set; } = true;
     public bool Narrador { get; private set; } = true;
     /// <summary>Mostrar o pinguim apresentador.</summary>
     public bool Boneco { get; private set; } = true;
+    /// <summary>Avatar guardado no aparelho (aparece no topo).</summary>
+    public string? Avatar { get; private set; }
     public event Action? Mudou;
 
     // No Blazor WebAssembly as chamadas JS podem ser síncronas (mais rápido para efeitos).
@@ -31,9 +34,17 @@ public sealed class ShowService(IJSRuntime js)
             Som = JsSync.Invoke<string?>("localStorage.getItem", ChaveSom) != "0";
             Narrador = JsSync.Invoke<string?>("localStorage.getItem", ChaveNarrador) != "0";
             Boneco = JsSync.Invoke<string?>("localStorage.getItem", ChaveBoneco) != "0";
+            Avatar = JsSync.Invoke<string?>("localStorage.getItem", ChaveAvatar);
         }
         catch { /* sem localStorage: fica tudo ligado */ }
         Aplicar();
+    }
+
+    public void DefinirAvatar(string? id)
+    {
+        Avatar = id;
+        try { JsSync.InvokeVoid("localStorage.setItem", ChaveAvatar, id ?? ""); } catch { /* sem localStorage */ }
+        Mudou?.Invoke();
     }
 
     public void AlternarSom()
@@ -100,9 +111,16 @@ public sealed class ShowService(IJSRuntime js)
     }
 
     public void Tocar(string som) => Chamar("show.tocar", som);
+    /// <summary>Toca o som de cada item usado, um depois do outro.</summary>
+    public void TocarItens(string[] itens) => Chamar("show.tocarItens", (object)itens);
     public void Narrar(string texto) => Chamar("show.narrar", texto);
+    /// <summary>Fala quando o narrador terminar o que está dizendo (não corta a fala atual).</summary>
+    public void NarrarDepois(string texto) => Chamar("show.narrarDepois", texto);
     public void Calar() => Chamar("show.calar");
     public void Confete(int quantidade = 140) => Chamar("show.confete", quantidade);
+    /// <summary>Itens: manchas de tinta sobre a cruz de respostas (o jogador limpa esfregando).</summary>
+    public void Tinta() => Chamar("show.tinta", ".cruz");
+    public void LimparTinta() => Chamar("show.limparTinta");
     public void Vibrar(int ms) => Chamar("show.vibrar", ms);
 
     /// <summary>Roubo: animação do ímã puxando os pontos (ladrao, vitima: CenaJogador).</summary>
